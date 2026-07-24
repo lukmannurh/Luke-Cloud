@@ -9,7 +9,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 const isPreviewableFile = (filename: string, mimeType?: string) => {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
-  const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
+  const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'];
   const videoExts = ['mp4', 'webm', 'ogg', 'mkv', 'avi', 'mov'];
   const pdfExts = ['pdf'];
   return [...imageExts, ...videoExts, ...pdfExts].includes(ext);
