@@ -370,6 +370,7 @@ class VFSService {
       }
       
       const payload = {
+        id: crypto.randomUUID(),
         name,
         path,
         parent_id: normalizedParentId,
@@ -492,6 +493,7 @@ class VFSService {
     };
 
     const payload: any = {
+        id: fileNode.id || crypto.randomUUID(),
         name: fileNode.name,
         path,
         parent_id: pid,
@@ -510,7 +512,7 @@ class VFSService {
 
     let { data, error } = await supabase
       .from('vfs_nodes')
-      .insert(payload)
+      .upsert(payload, { onConflict: 'id' })
       .select()
       .single();
       
@@ -520,7 +522,7 @@ class VFSService {
         const { mime_type, blocks, parts, telegram_file_id, ...fallbackPayload } = payload;
         const retry = await supabase
           .from('vfs_nodes')
-          .insert(fallbackPayload)
+          .upsert(fallbackPayload, { onConflict: 'id' })
           .select()
           .single();
         data = retry.data;
