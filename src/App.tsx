@@ -343,9 +343,12 @@ export default function App() {
                 name: currentUser.name || currentUser.email?.split('@')[0] || 'Guest User',
                 email: currentUser.email || `${currentUser.id}@guest.local`,
                 username: currentUser.username || currentUser.email?.split('@')[0] || `guest_${currentUser.id.substring(0,6)}`,
-                image: currentUser.image || null
+                image: currentUser.image || null,
+                emailVerified: true,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
               };
-              const { error: insertErr } = await supabase.from('user').insert(userPayload);
+              const { error: insertErr } = await supabase.from('user').upsert(userPayload, { onConflict: 'id' });
               if (insertErr) {
                 console.error('[FATAL] Supabase user insert error:', insertErr);
                 hasUpsertedRef.current = false;

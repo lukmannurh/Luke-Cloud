@@ -133,7 +133,7 @@ class VFSService {
         messageId: chunks[0]?.messageId || 0
       };
     } else {
-      const existingChunks = rawRef.chunks && Array.isArray(rawRef.chunks) && rawRef.chunks.length > 0 ? rawRef.chunks : chunks;
+      const existingChunks = rawRef?.chunks && Array.isArray(rawRef?.chunks) && rawRef?.chunks.length > 0 ? rawRef?.chunks : chunks;
       rawRef = {
         ...rawRef,
         provider: rawRef.provider || 'telegram',
@@ -379,7 +379,7 @@ class VFSService {
 
       const { data, error } = await supabase
         .from('vfs_nodes')
-        .insert(payload)
+        .upsert(payload, { onConflict: 'id' })
         .select()
         .single();
         
@@ -473,7 +473,7 @@ class VFSService {
     const rawRefToSave = fileNode.rawRef ? {
       ...fileNode.rawRef,
       channelId: fileNode.rawRef.channelId || channelId,
-      chunks: fileNode.rawRef.chunks && fileNode.rawRef.chunks.length > 0 ? fileNode.rawRef.chunks : chunksArray,
+      chunks: fileNode.rawRef?.chunks && fileNode.rawRef?.chunks.length > 0 ? fileNode.rawRef?.chunks : chunksArray,
       messageId: fileNode.rawRef.messageId || mainMsgId,
       createdAt: fileNode.createdAt || new Date().toISOString(),
       modifiedAt: new Date().toISOString()
