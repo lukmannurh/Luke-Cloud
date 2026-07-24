@@ -41,6 +41,9 @@ class VFSService {
   
   private async getUserId(overrideUserId?: string): Promise<string> {
     let userIdToReturn: string | null = null;
+    let userEmailToReturn: string | undefined = undefined;
+    let userNameToReturn: string | undefined = undefined;
+
     if (overrideUserId) {
       userIdToReturn = overrideUserId;
     } else {
@@ -49,6 +52,8 @@ class VFSService {
         const { data: { user }, error } = await supabase.auth.getUser();
         if (!error && user?.id) {
           userIdToReturn = user.id;
+          userEmailToReturn = user.email;
+          userNameToReturn = user.user_metadata?.full_name || user.user_metadata?.name;
         }
       } catch (e) {
         // getUser() failed, try getSession() as fallback
@@ -62,6 +67,8 @@ class VFSService {
             const { data: { session }, error } = await supabase.auth.getSession();
             if (!error && session?.user?.id) {
               userIdToReturn = session.user.id;
+              userEmailToReturn = session.user.email;
+              userNameToReturn = session.user.user_metadata?.full_name || session.user.user_metadata?.name;
               break;
             }
           } catch (e) {}
@@ -76,7 +83,11 @@ class VFSService {
         if (stored) {
           try {
             const guestUser = JSON.parse(stored);
-            if (guestUser && guestUser.id) userIdToReturn = guestUser.id;
+            if (guestUser && guestUser.id) {
+              userIdToReturn = guestUser.id;
+              userEmailToReturn = guestUser.email;
+              userNameToReturn = guestUser.name;
+            }
           } catch (e) {}
         }
       }
@@ -91,7 +102,7 @@ class VFSService {
     }
 
     // GUARANTEE: Pre-hydrate user table row to satisfy foreign key vfs_nodes_user_id_fkey
-    await ensureUserExistsInDB(userIdToReturn);
+    await ensureUserExistsInDB(userIdToReturn, userEmailToReturn, userNameToReturn);
     return userIdToReturn;
   }
 
@@ -499,8 +510,8 @@ class VFSService {
         is_deleted: false,
         deleted_at: null,
         raw_ref: rawRefToSave,
-        blocks: chunksArray ? (typeof chunksArray === 'string' ? chunksArray : JSON.stringify(chunksArray)) : null,
-        parts: chunksArray ? (typeof chunksArray === 'string' ? chunksArray : JSON.stringify(chunksArray)) : null
+        blocks: typeof chunksArray === 'string' ? JSON.parse(chunksArray) : chunksArray,
+        parts: typeof chunksArray === 'string' ? JSON.parse(chunksArray) : chunksArray
     };
 
     let { data, error } = await supabase

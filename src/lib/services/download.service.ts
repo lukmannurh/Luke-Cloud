@@ -19,6 +19,20 @@ export interface TelegramChunkInfo {
   chunkIndex?: number;
 }
 
+export function saveBlobToDevice(blob: Blob, fileName: string) {
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = fileName || 'downloaded_file';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+  }, 200);
+}
+
 export const parseParts = (node: any): TelegramChunkInfo[] => {
   if (!node) return [];
 
@@ -184,7 +198,7 @@ export class DownloadService {
     onProgress?: (progress: number, speedText?: string) => void,
     mimeType?: string,
     explicitChannelId?: string
-  ): Promise<string> {
+  ): Promise<Blob> {
     
     if (onProgress) onProgress(0, '');
 
@@ -210,7 +224,7 @@ export class DownloadService {
 
     const activeChannelId = explicitChannelId || ref?.channelId || ref?.telegram_channel_id || ref?.storageRef?.channel_id || '';
 
-    // 1. Single Chunk Bypass: Instantly resolve to Blob URL without ReadableStream pooling
+    // 1. Single Chunk Bypass: Instantly resolve to Blob without ReadableStream pooling
     if (chunks.length === 1) {
       const chunk = chunks[0];
       const activeWorker = workers[0];
@@ -244,7 +258,7 @@ export class DownloadService {
 
       const finalBlob = mimeType ? new Blob([chunkData], { type: mimeType }) : new Blob([chunkData]);
       if (onProgress) onProgress(1.0, 'Done');
-      return URL.createObjectURL(finalBlob);
+      return finalBlob;
     }
 
     // 2. Setup Native ReadableStream to prevent main-thread memory exhaustion (Multi-part files)
@@ -326,12 +340,11 @@ export class DownloadService {
     const finalBlob = mimeType ? new Blob([blob], { type: mimeType }) : blob;
     
     if (onProgress) onProgress(1.0, '');
-    return URL.createObjectURL(finalBlob);
+    return finalBlob;
   }
 
   /**
-   * Native streaming process using StreamSaver to directly stream chunks to disk,
-   * bypassing RAM hoarding entirely.
+   * Aggregates chunks into Uint8Array and returns a Blob.
    */
   public async streamDownloadFromTelegram(
     ref: TelegramRef | any, 
@@ -340,7 +353,7 @@ export class DownloadService {
     fileSize: number,
     onProgress?: (progress: number, speedText?: string) => void,
     explicitChannelId?: string
-  ): Promise<void> {
+  ): Promise<Blob> {
     
     if (onProgress) onProgress(0, '');
 
@@ -366,17 +379,12 @@ export class DownloadService {
 
     const activeChannelId = explicitChannelId || ref?.channelId || ref?.telegram_channel_id || ref?.storageRef?.channel_id || '';
     
-    streamSaver.mitm = window.location.origin + '/mitm.html?v=2';
-    const fileStream = streamSaver.createWriteStream(fileName, {
-      size: fileSize
-    });
-    
-    const writer = fileStream.getWriter();
-
     let loadedBytes = 0;
     let lastTime = Date.now();
     let lastLoaded = 0;
     const totalSize = chunks.reduce((acc, c) => acc + c.chunkSize, 0) || fileSize || 0;
+    
+    const fullBuffer = new Uint8Array(totalSize);
 
     let currentWorkerIndex = 0;
     for (let i = 0; i < chunks.length; i++) {
@@ -429,16 +437,15 @@ export class DownloadService {
           });
         });
 
+        fullBuffer.set(new Uint8Array(chunkData), loadedBytes);
         loadedBytes += chunkData.byteLength;
-        await writer.write(new Uint8Array(chunkData));
       } catch (err: any) {
         console.error('[DownloadService] Decryption or network error on chunk:', err);
-        writer.abort(err);
         throw err;
       }
     }
-    await writer.close();
     if (onProgress) onProgress(1.0, 'Done');
+    return new Blob([fullBuffer]);
   }
 }
 

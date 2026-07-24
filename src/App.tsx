@@ -1093,19 +1093,21 @@ export default function App() {
           }
           
           if (isNativeStream) {
-            await downloadService.streamDownloadFromTelegram(ref as any, workerPoolRef.current, fileNode.name, fileNode.size, (progress, speedText) => {
+            const blob = await downloadService.streamDownloadFromTelegram(ref as any, workerPoolRef.current, fileNode.name, fileNode.size, (progress, speedText) => {
               const pct = Math.min(100, Math.max(0, progress * 100)); // TASK 3: overflow guard
               const displayStatus = speedText ? `Downloading (core node) • ${speedText}` : `Downloading (core node)`;
               setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: displayStatus, progress: pct } : t));
               setDownloadProgress(prev => ({ ...prev, progress: pct }));
             }, fileNode.telegramChannelId);
+            blobUrl = URL.createObjectURL(blob);
           } else {
-            blobUrl = await downloadService.downloadFromTelegram(ref as any, workerPoolRef.current, (progress, speedText) => {
+            const blob = await downloadService.downloadFromTelegram(ref as any, workerPoolRef.current, (progress, speedText) => {
               const pct = Math.min(100, Math.max(0, progress * 100)); // TASK 3: overflow guard
               const displayStatus = speedText ? `Downloading (core node) • ${speedText}` : `Downloading (core node)`;
               setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: displayStatus, progress: pct } : t));
               setDownloadProgress(prev => ({ ...prev, progress: pct }));
             }, targetMime, fileNode.telegramChannelId);
+            blobUrl = URL.createObjectURL(blob);
           }
         } else {
           throw new Error('Unknown storage provider reference (post-fallback)');
@@ -1131,13 +1133,9 @@ export default function App() {
       const isTelegram = fileNode.storageRef?.provider === 'telegram' || fileNode.storageRef?.message_id || fileNode.telegramChannelId || (fileNode.rawRef as any)?.provider === 'telegram';
       const blobUrl = await handleGetFileUrl(fileNode, !!isTelegram);
       if (blobUrl) {
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = fileNode.name;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+        const res = await fetch(blobUrl);
+        const blob = await res.blob();
+        import('./lib/services/download.service').then(m => m.saveBlobToDevice(blob, fileNode.name));
       }
     } catch (err) {
       // Error is handled and displayed by the fetcher

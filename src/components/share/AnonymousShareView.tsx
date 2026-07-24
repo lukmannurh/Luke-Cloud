@@ -411,7 +411,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
                       setDownloadProgress({ status: 'downloading', progress: 0, fileName: node.name, isMinimized: false });
                     }
                     streamSaver.mitm = window.location.origin + '/mitm.html?v=2';
-                    await downloadService.streamDownloadFromTelegram(
+                    const blob = await downloadService.streamDownloadFromTelegram(
                       ref as any,
                       [activeWorker!],
                       node.name,
@@ -425,6 +425,8 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
                       },
                       node.telegramChannelId || ref.channelId || ref.channel_id
                     );
+                    import('../../lib/services/download.service').then(m => m.saveBlobToDevice(blob, node.name));
+                    
                     setDownloadStatus('idle');
                     if (setDownloadProgress) {
                       setDownloadProgress(prev => ({ ...prev, status: 'success', progress: 100 }));
