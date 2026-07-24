@@ -122,49 +122,42 @@ class VFSService {
    * Helper to map a database row to a VFSNode object
    */
   private mapRowToNode(row: any): VFSNode {
-    const chunks = parseParts(row);
-    let rawRef = row.raw_ref;
-    if (typeof rawRef === 'string') {
-      try { rawRef = JSON.parse(rawRef); } catch (e) {}
+    if (!row) return null as any;
+
+    let rawRefObj = null;
+    if (row.raw_ref) {
+      if (typeof row.raw_ref === 'string') {
+        try { rawRefObj = JSON.parse(row.raw_ref); } catch (e) { rawRefObj = null; }
+      } else if (typeof row.raw_ref === 'object') {
+        rawRefObj = row.raw_ref;
+      }
     }
 
-    if (!rawRef || typeof rawRef !== 'object') {
-      rawRef = {
-        provider: 'telegram',
-        channelId: row.telegram_channel_id || '',
-        chunks: chunks,
-        messageId: chunks[0]?.messageId || 0
-      };
-    } else {
-      const existingChunks = rawRef?.chunks && Array.isArray(rawRef?.chunks) && rawRef?.chunks.length > 0 ? rawRef?.chunks : chunks;
-      rawRef = {
-        ...rawRef,
-        provider: rawRef.provider || 'telegram',
-        channelId: rawRef.channelId || row.telegram_channel_id || '',
-        chunks: existingChunks,
-        messageId: rawRef.messageId || rawRef.telegramMessageId || existingChunks[0]?.messageId || 0
-      };
-    }
+    let chunks = parseParts(rawRefObj);
+    if (!chunks || chunks.length === 0) chunks = parseParts(row.blocks);
+    if (!chunks || chunks.length === 0) chunks = parseParts(row.parts);
+    if (!chunks) chunks = [];
 
     return {
       id: row.id,
-      name: row.name,
+      name: row.name || 'Untitled',
       type: row.is_folder ? 'folder' : 'file',
       path: row.path,
-      parentId: row.parent_id === null ? 'root' : row.parent_id,
-      size: row.size,
-      telegramChannelId: row.telegram_channel_id || rawRef.channelId,
-      googleDriveFileId: rawRef?.googleDriveFileId,
-      telegramMessageId: rawRef?.telegramMessageId || rawRef?.messageId || chunks[0]?.messageId,
-      createdAt: rawRef?.createdAt || new Date().toISOString(),
-      modifiedAt: rawRef?.modifiedAt || new Date().toISOString(),
-      rawRef: rawRef,
-      parts: row.parts ? (typeof row.parts === 'string' ? JSON.parse(row.parts) : row.parts) : chunks,
-      blocks: row.blocks ? (typeof row.blocks === 'string' ? JSON.parse(row.blocks) : row.blocks) : chunks,
+      parentId: (row.parent_id && row.parent_id !== 'root') ? row.parent_id : 'root',
+      userId: row.user_id,
+      size: Number(row.size) || 0,
+      telegramChannelId: row.telegram_channel_id || rawRefObj?.channelId || null,
+      googleDriveFileId: rawRefObj?.googleDriveFileId || null,
+      telegramMessageId: rawRefObj?.telegramMessageId || rawRefObj?.messageId || chunks[0]?.messageId || 0,
+      createdAt: rawRefObj?.createdAt || row.created_at || new Date().toISOString(),
+      modifiedAt: rawRefObj?.modifiedAt || row.updated_at || new Date().toISOString(),
+      rawRef: rawRefObj,
+      parts: chunks,
+      blocks: chunks,
       telegramFileId: row.telegram_file_id || row.telegramfileid || null,
       telegram_file_id: row.telegram_file_id || row.telegramfileid || null,
       children: []
-    };
+    } as any;
   }
 
   async loadRegistry(category?: string, overrideUserId?: string): Promise<VFSNode[]> {

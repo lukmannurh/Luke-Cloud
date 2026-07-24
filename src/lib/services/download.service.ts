@@ -31,68 +31,83 @@ export const parseParts = (node: any): TelegramChunkInfo[] => {
     })).filter(c => c.messageId > 0 || c.chunkSize > 0);
   };
 
-  if (node.rawRef?.chunks) {
-    const res = extractChunks(node.rawRef.chunks);
-    if (res.length > 0) return res;
-  }
-  if (node.raw_ref?.chunks) {
-    const res = extractChunks(node.rawRef.chunks);
-    if (res.length > 0) return res;
-  }
-  if (node.raw_ref?.chunks) {
-    const res = extractChunks(node.raw_ref.chunks);
-    if (res.length > 0) return res;
-  }
-  if (node.chunks) {
-    const res = extractChunks(node.chunks);
+  // If node is an array already
+  if (Array.isArray(node)) {
+    const res = extractChunks(node);
     if (res.length > 0) return res;
   }
 
-  if (node.parts) {
-    if (Array.isArray(node.parts)) {
-      const res = extractChunks(node.parts);
-      if (res.length > 0) return res;
-    } else if (typeof node.parts === 'string') {
-      try {
-        const parsed = JSON.parse(node.parts);
-        const res = extractChunks(parsed);
-        if (res.length > 0) return res;
-      } catch (e) {}
+  // If node is a stringified JSON
+  if (typeof node === 'string') {
+    try {
+      const parsed = JSON.parse(node);
+      return parseParts(parsed);
+    } catch (e) {
+      return [];
     }
   }
 
-  if (node.blocks) {
-    if (Array.isArray(node.blocks)) {
-      const res = extractChunks(node.blocks);
+  // If node is an object, safely check for chunks using optional chaining
+  if (typeof node === 'object') {
+    if (Array.isArray(node?.rawRef?.chunks)) {
+      const res = extractChunks(node.rawRef.chunks);
       if (res.length > 0) return res;
-    } else if (typeof node.blocks === 'string') {
-      try {
-        const parsed = JSON.parse(node.blocks);
-        const res = extractChunks(parsed);
+    }
+    if (Array.isArray(node?.raw_ref?.chunks)) {
+      const res = extractChunks(node.raw_ref.chunks);
+      if (res.length > 0) return res;
+    }
+    if (Array.isArray(node?.chunks)) {
+      const res = extractChunks(node.chunks);
+      if (res.length > 0) return res;
+    }
+    
+    if (node?.parts) {
+      if (Array.isArray(node.parts)) {
+        const res = extractChunks(node.parts);
         if (res.length > 0) return res;
-      } catch (e) {}
+      } else if (typeof node.parts === 'string') {
+        try {
+          const parsed = JSON.parse(node.parts);
+          const res = extractChunks(parsed);
+          if (res.length > 0) return res;
+        } catch (e) {}
+      }
+    }
+
+    if (node?.blocks) {
+      if (Array.isArray(node.blocks)) {
+        const res = extractChunks(node.blocks);
+        if (res.length > 0) return res;
+      } else if (typeof node.blocks === 'string') {
+        try {
+          const parsed = JSON.parse(node.blocks);
+          const res = extractChunks(parsed);
+          if (res.length > 0) return res;
+        } catch (e) {}
+      }
     }
   }
 
   const singleMsgId = Number(
-    node.messageId || node.message_id || 
-    node.telegramMessageId || node.telegram_message_id ||
-    node.storageRef?.message_id || node.rawRef?.messageId || node.raw_ref?.messageId ||
-    node.rawRef?.telegramMessageId || node.raw_ref?.telegramMessageId || 0
+    node?.messageId || node?.message_id || 
+    node?.telegramMessageId || node?.telegram_message_id ||
+    node?.storageRef?.message_id || node?.rawRef?.messageId || node?.raw_ref?.messageId ||
+    node?.rawRef?.telegramMessageId || node?.raw_ref?.telegramMessageId || 0
   );
 
   if (singleMsgId > 0) {
     return [{
       messageId: singleMsgId,
-      chunkSize: Number(node.size || node.chunkSize || 0)
+      chunkSize: Number(node?.size || node?.chunkSize || 0)
     }];
   }
 
-  const fileId = node.telegram_file_id || node.telegramFileId || node.rawRef?.telegram_file_id || node.raw_ref?.telegram_file_id || node.rawRef?.telegramFileId || node.raw_ref?.telegramFileId;
+  const fileId = node?.telegram_file_id || node?.telegramFileId || node?.rawRef?.telegram_file_id || node?.raw_ref?.telegram_file_id || node?.rawRef?.telegramFileId || node?.raw_ref?.telegramFileId;
   if (fileId) {
     const fileIdNum = Number(fileId);
     if (!isNaN(fileIdNum) && fileIdNum > 0) {
-      return [{ messageId: fileIdNum, chunkSize: Number(node.size || 0) }];
+      return [{ messageId: fileIdNum, chunkSize: Number(node?.size || 0) }];
     }
   }
 
