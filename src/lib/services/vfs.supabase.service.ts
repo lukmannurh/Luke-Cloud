@@ -19,9 +19,12 @@ export async function ensureUserExistsInDB(userId: string, email?: string, name?
         id: userId,
         name: name || email?.split('@')[0] || 'User',
         email: email || `${userId}@guest.local`,
-        username: email?.split('@')[0] || `user_${userId.substring(0, 6)}`
+        username: email?.split('@')[0] || `user_${userId.substring(0, 6)}`,
+        emailVerified: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
       };
-      await supabase.from('user').insert(userPayload);
+      await supabase.from('user').upsert(userPayload, { onConflict: 'id' });
     }
   } catch (err) {
     console.warn('[VFS] ensureUserExistsInDB notice:', err);
