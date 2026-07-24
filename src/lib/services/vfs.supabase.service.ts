@@ -200,7 +200,14 @@ class VFSService {
       return [];
     }
     
-    let nodes = data.map(this.mapRowToNode);
+    let nodes = data.map(row => {
+      try {
+        return this.mapRowToNode(row);
+      } catch (err) {
+        console.error('[VFS] Failed to map row:', row, err);
+        return null;
+      }
+    }).filter(node => node !== null);
     if (category) {
       nodes = this.filterByCategory(nodes, category);
     }
@@ -261,7 +268,14 @@ class VFSService {
       console.error('[FATAL] Supabase getDirectoryContents error:', error);
       throw error;
     }
-    let nodes = data.map(row => this.mapRowToNode(row));
+    let nodes = data.map(row => {
+      try {
+        return this.mapRowToNode(row);
+      } catch (err) {
+        console.error('[VFS] Failed to map row:', row, err);
+        return null;
+      }
+    }).filter(node => node !== null);
     if (category) {
       nodes = this.filterByCategory(nodes, category);
     }
