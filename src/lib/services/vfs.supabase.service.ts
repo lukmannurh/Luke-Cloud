@@ -517,7 +517,7 @@ class VFSService {
     if (error) {
       if (error.message?.includes('mime_type') || error.message?.includes('schema cache') || error.message?.includes('blocks') || error.code === 'PGRST204') {
         console.warn('[VFS] Schema alignment failed on insert. Retrying payload without unmapped columns...');
-        const { mime_type, blocks, parts, ...fallbackPayload } = payload;
+        const { mime_type, blocks, parts, telegram_file_id, ...fallbackPayload } = payload;
         const retry = await supabase
           .from('vfs_nodes')
           .insert(fallbackPayload)
