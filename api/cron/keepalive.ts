@@ -67,20 +67,35 @@ export default async function handler(req: any, res: any) {
     text = `🔴 [LukmanCloud] Supabase Keep-Alive Cron FAILED\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚠️ Error Details: ${errorMsg}\n🚨 Action Required: Check Supabase DB Status`;
   }
 
+  let telegramResult: any = null;
+
   if (botToken) {
     try {
-      const chatId = formatBotChatId(targetChannelId);
-      await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      let chatId = targetChannelId; // Try original first
+      let resTG = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: chatId, text: text })
       });
-    } catch (e) {
+      telegramResult = await resTG.json();
+
+      // Fallback to -100 format if chat not found
+      if (!telegramResult.ok && telegramResult.description?.includes('chat not found')) {
+        chatId = formatBotChatId(targetChannelId);
+        resTG = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: text })
+        });
+        telegramResult = await resTG.json();
+      }
+    } catch (e: any) {
       console.error('Failed to send Telegram notification', e);
+      telegramResult = { ok: false, error: e.message || String(e) };
     }
   }
 
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/json');
-  return res.end(JSON.stringify({ success, duration, error: errorMsg || null }));
+  return res.end(JSON.stringify({ success, duration, error: errorMsg || null, telegramResult }));
 }
