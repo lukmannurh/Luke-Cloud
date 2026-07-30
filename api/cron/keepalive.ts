@@ -32,7 +32,10 @@ export default async function handler(req: any, res: any) {
 
   const supabaseUrl = getEnv('SUPABASE_URL', 'VITE_SUPABASE_URL');
   const supabaseAnonKey = getEnv('SUPABASE_ANON_KEY', 'VITE_SUPABASE_ANON_KEY');
-  const botToken = getEnv('VERCEL_TELEGRAM_BOT_TOKEN', 'VITE_TELEGRAM_BOT_TOKEN');
+  const botToken = process.env.VITE_TELEGRAM_BOT_TOKEN_P 
+                || process.env.VITE_TELEGRAM_BOT_TOKEN_W1 
+                || process.env.VERCEL_TELEGRAM_BOT_TOKEN 
+                || process.env.TELEGRAM_BOT_TOKEN;
   const targetChannelId = "-4405764561";
 
   if (!supabaseUrl || !supabaseAnonKey) {
