@@ -173,17 +173,17 @@ const Sidebar = ({
                     }}
                   />
                   <span className="fallback-initial hidden text-white font-bold text-sm">
-                    {(activeUser?.name || activeUser?.username || 'L').charAt(0).toUpperCase()}
+                    {(activeUser?.name || activeUser?.email || 'L').charAt(0).toUpperCase()}
                   </span>
                 </div>
               ) : (
                 <div className="w-8 h-8 shrink-0 rounded-md bg-indigo-500 border border-indigo-400/30 text-white flex items-center justify-center font-bold text-sm">
-                  {(activeUser?.name || activeUser?.username || 'L').charAt(0).toUpperCase()}
+                  {(activeUser?.name || activeUser?.email || 'L').charAt(0).toUpperCase()}
                 </div>
               )}
               <div className="flex flex-col overflow-hidden flex-1">
                 <span className="text-sm font-semibold text-zinc-200 truncate">{activeUser?.name || 'User'}</span>
-                <span className="text-[10px] text-zinc-400 truncate" title={`@${activeUser?.username || 'guest'}`}>@{activeUser?.username || 'guest'}</span>
+                <span className="text-[10px] text-zinc-400 truncate" title={activeUser?.email || ''}>{activeUser?.email || ''}</span>
               </div>
               <button 
                 onClick={() => setShowLogoutModal(true)}
@@ -338,17 +338,24 @@ export default function App() {
           try {
             const { data: existingUser } = await supabase.from('user').select('id').eq('id', currentUser.id).maybeSingle();
             if (!existingUser) {
-              const userPayload: any = {
+              const prefix = currentUser.email ? currentUser.email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '') : 'google';
+              const randomSuffix = crypto.randomUUID().slice(0, 8);
+              const generatedUsername = `${prefix}_${randomSuffix}`;
+
+              const unifiedUserPayload: any = {
                 id: currentUser.id,
-                name: currentUser.name || currentUser.email?.split('@')[0] || 'Guest User',
-                email: currentUser.email || `${currentUser.id}@guest.local`,
-                username: currentUser.username || currentUser.email?.split('@')[0] || `guest_${currentUser.id.substring(0,6)}`,
-                image: currentUser.image || null,
+                email: currentUser.email || `${currentUser.id}@guest.lukmancloud.local`,
+                name: currentUser.name || currentUser.email?.split('@')[0] || 'Google User',
                 emailVerified: true,
+                username: currentUser.username || generatedUsername,
+                image: currentUser.image || null,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
               };
-              const { error: insertErr } = await supabase.from('user').upsert(userPayload, { onConflict: 'id' });
+              
+              if (!currentUser.username) currentUser.username = unifiedUserPayload.username;
+
+              const { error: insertErr } = await supabase.from('user').upsert(unifiedUserPayload, { onConflict: 'id' });
               if (insertErr) {
                 console.error('[FATAL] Supabase user insert error:', insertErr);
                 hasUpsertedRef.current = false;
@@ -374,20 +381,18 @@ export default function App() {
           console.error('[App] Failed to purge VFS cache:', e);
         }
 
-        // Check onboarding guard for Google OAuth users ONLY (guests now auto-generate full names)
-        if (!currentUser?.username) {
-          setActiveUser(currentUser);
-          setIsUserAuthenticated(true);
-          setShowOnboarding(true);
-          setSessionLoading(false);
-          setCurrentView('vfs');
-        } else {
-          setShowOnboarding(false);
-          setActiveUser(currentUser);
-          setIsUserAuthenticated(true);
-          setSessionLoading(false);
-          setCurrentView('vfs');
+        // Frictionless Onboarding: Never show onboarding, jump straight to VFS
+        if (!currentUser.username) {
+           const prefix = currentUser.email ? currentUser.email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '') : 'user';
+           const randomSuffix = crypto.randomUUID().slice(0, 8);
+           currentUser.username = `${prefix}_${randomSuffix}`;
         }
+        
+        setShowOnboarding(false);
+        setActiveUser(currentUser);
+        setIsUserAuthenticated(true);
+        setSessionLoading(false);
+        setCurrentView('vfs');
       } else {
         setActiveUser(null);
         setIsUserAuthenticated(false);

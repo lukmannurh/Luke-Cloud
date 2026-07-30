@@ -430,7 +430,40 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                 </button>
               </form>
 
+              {/* Divider */}
+              <div className="relative py-1 mt-2 mb-2">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-[#1e1e5a]/40" />
+                </div>
+                <div className="relative flex justify-center">
+                  <span className="bg-[#141432]/0 px-3 text-[11px] uppercase tracking-widest text-zinc-400">or continue with</span>
+                </div>
+              </div>
+
               <div className="space-y-3">
+                {/* Google */}
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  disabled={loading || googleLoading}
+                  className="w-full rounded-xl bg-[#141432] hover:bg-[#1a1a40] transition-colors py-3 text-sm font-medium text-zinc-200 border border-[#1e1e5a]/60 flex items-center justify-center gap-3 disabled:opacity-60"
+                >
+                  {googleLoading ? (
+                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                    </svg>
+                  ) : (
+                    <svg className="size-4" viewBox="0 0 24 24">
+                      <path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.2H12v4.3h6.2c-.3 1.4-1.1 2.6-2.3 3.4v2.8h3.7C21.8 18.5 23 15.7 23 12.3z"/>
+                      <path fill="#34A853" d="M12 23c3.1 0 5.7-1 7.6-2.8l-3.7-2.8c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v2.9C3.7 20.5 7.5 23 12 23z"/>
+                      <path fill="#FBBC05" d="M5.6 13.8c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.5H1.8C1 8.1.5 10 .5 11.6c0 1.7.4 3.5 1.3 5l3.8-2.8z"/>
+                      <path fill="#EA4335" d="M12 4.6c1.7 0 3.2.6 4.4 1.7l3.3-3.3C17.7 1.2 15.1 0 12 0 7.5 0 3.7 2.5 1.8 6.5l3.8 2.9C6.5 6.6 9 4.6 12 4.6z"/>
+                    </svg>
+                  )}
+                  Continue with Google
+                </button>
+
                 <button
                   type="button"
                   onClick={handleGuestAccess}
