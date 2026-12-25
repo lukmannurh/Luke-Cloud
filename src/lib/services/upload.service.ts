@@ -219,6 +219,7 @@ export class UploadService {
           Authorization: `Bearer ${session.access_token}`,
           'X-File-Name': encodeURIComponent(file.name),
           'X-Part-Index': String(i),
+          'X-File-Type': file.type || '',
           'Content-Type': 'application/octet-stream',
         },
         body: blob,

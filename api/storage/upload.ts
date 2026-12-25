@@ -36,7 +36,7 @@ export default async function handler(req: any, res: any) {
 
   const tokens = botTokens();
   if (!tokens.length) return json(res, 500, { error: 'Storage not configured' });
-  const channelId = channelForFile(filename);
+  const channelId = channelForFile(filename, req.headers['x-file-type'] as string);
   const partName = `${filename}.part${partIndex}`;
 
   let lastError = '';

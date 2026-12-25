@@ -18,7 +18,7 @@ export function applyCors(req: any, res: any): boolean {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type');
   res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt, Content-Range, X-Total-Size');
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -115,20 +115,40 @@ export function telegramApiCreds(): { apiId: number; apiHash: string } {
   };
 }
 
-const CHANNEL_MAP: Record<string, string> = {
-  jpg: '-1004359856680', jpeg: '-1004359856680', png: '-1004359856680',
-  gif: '-1004359856680', webp: '-1004359856680',
-  mp4: '-1004381141913', mkv: '-1004381141913', webm: '-1004381141913', avi: '-1004381141913',
-  pdf: '-1004398954359', docx: '-1004398954359', txt: '-1004398954359', xlsx: '-1004398954359',
-  zip: '-1004477097252', rar: '-1004477097252', '7z': '-1004477097252',
+/**
+ * Five Telegram storage groups (bots are admins in all of them):
+ * Cloud Docs, Cloud Images, Cloud Videos, Cloud Compressed File,
+ * Cloud Storage 101 (everything else). Channel IDs come from server env
+ * when set, else the known group IDs. Never exposed to the browser.
+ */
+function channelEnv(name: string, fallback: string): string {
+  return process.env[name] || process.env[`VITE_${name}`] || fallback;
+}
+export const CHANNELS = {
+  docs: channelEnv('TG_CHANNEL_DOC', '-1004398954359'),
+  images: channelEnv('TG_CHANNEL_IMAGE', '-1004359856680'),
+  videos: channelEnv('TG_CHANNEL_VIDEO', '-1004381141913'),
+  compressed: channelEnv('TG_CHANNEL_ARCHIVE', '-1004477097252'),
+  fallback: channelEnv('TG_CHANNEL_FALLBACK', '-1004294207603'),
 };
-export const FALLBACK_CHANNEL = '-1004294207603';
+export const FALLBACK_CHANNEL = CHANNELS.fallback;
 export const ADMIN_CHANNEL = '-1004405764561';
-export const KNOWN_CHANNELS = new Set([...Object.values(CHANNEL_MAP), FALLBACK_CHANNEL, ADMIN_CHANNEL]);
+export const KNOWN_CHANNELS = new Set([...Object.values(CHANNELS), ADMIN_CHANNEL]);
 
-export function channelForFile(filename: string): string {
+const EXT_CATEGORY: Record<string, keyof typeof CHANNELS> = {};
+for (const e of ['pdf','doc','docx','txt','md','rtf','odt','xls','xlsx','csv','ppt','pptx','odp','ods','epub','mobi','tex','log','json','xml','html','htm','yaml','yml','toml','ini','cfg']) EXT_CATEGORY[e] = 'docs';
+for (const e of ['jpg','jpeg','png','gif','webp','bmp','svg','ico','tiff','tif','heic','heif','avif','raw','cr2','nef','psd','ai']) EXT_CATEGORY[e] = 'images';
+for (const e of ['mp4','mkv','webm','avi','mov','wmv','flv','m4v','mpg','mpeg','3gp','ts','mts','vob']) EXT_CATEGORY[e] = 'videos';
+for (const e of ['zip','rar','7z','tar','gz','bz2','xz','zst','lz4','cab','iso','dmg','img','apk','deb','rpm','msi','exe']) EXT_CATEGORY[e] = 'compressed';
+
+export function channelForFile(filename: string, mimeType?: string): string {
+  const mime = (mimeType || '').toLowerCase();
+  if (mime.startsWith('image/')) return CHANNELS.images;
+  if (mime.startsWith('video/')) return CHANNELS.videos;
+  if (/zip|rar|7z|tar|gzip|compressed|archive|iso9660/.test(mime)) return CHANNELS.compressed;
+  if (/pdf|msword|officedocument|text\/|epub|rtf|spreadsheet|presentation/.test(mime)) return CHANNELS.docs;
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-  return CHANNEL_MAP[ext] ?? FALLBACK_CHANNEL;
+  return CHANNELS[EXT_CATEGORY[ext] ?? 'fallback'];
 }
 
 export function formatBotChatId(id: string): string {

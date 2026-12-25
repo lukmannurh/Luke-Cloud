@@ -1,0 +1,52 @@
+/**
+ * POST /api/storage/delete — owner-only file deletion.
+ * Deletes the Telegram chunk messages server-side, then the VFS row
+ * (RLS as caller). Folders: row only (children handled by client flow).
+ */
+import { applyCors, json, requireUser, rateLimited, botTokens, supabaseAsCaller, readJson, formatBotChatId } from '../_lib.js';
+
+export default async function handler(req: any, res: any) {
+  if (applyCors(req, res)) return;
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method Not Allowed' });
+  const user = await requireUser(req);
+  if (!user) return json(res, 401, { error: 'Unauthorized' });
+  if (rateLimited(`delete:${user.id}`, 300, 60 * 60 * 1000)) {
+    return json(res, 429, { error: 'Too many deletions' });
+  }
+  const { nodeId } = await readJson(req);
+  if (!/^[0-9a-f-]{36}$/i.test(String(nodeId || ''))) {
+    return json(res, 400, { error: 'Invalid node id' });
+  }
+  const supabase = supabaseAsCaller(req);
+  const { data: node, error } = await supabase
+    .from('vfs_nodes')
+    .select('id,user_id,is_folder,telegram_channel_id,raw_ref')
+    .eq('id', nodeId)
+    .maybeSingle();
+  if (error) return json(res, 500, { error: 'Lookup failed' });
+  if (!node || node.user_id !== user.id) return json(res, 404, { error: 'File not found' });
+
+  let deletedMessages = 0;
+  const chunks = Array.isArray(node.raw_ref?.chunks) ? node.raw_ref.chunks : [];
+  const tokens = botTokens();
+  for (const chunk of chunks) {
+    const messageId = Number(chunk.messageId || chunk.message_id || 0);
+    const channelId = formatBotChatId(String(chunk.channelId || node.raw_ref?.channelId || node.telegram_channel_id || ''));
+    if (!messageId || !channelId) continue;
+    for (const token of tokens) {
+      try {
+        const tg = await fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: channelId, message_id: messageId }),
+        });
+        const data: any = await tg.json().catch(() => null);
+        if (data?.ok) { deletedMessages += 1; break; }
+      } catch { /* try next token */ }
+    }
+  }
+
+  const { error: delError } = await supabase.from('vfs_nodes').delete().eq('id', nodeId);
+  if (delError) return json(res, 500, { error: 'Database delete failed' });
+  return json(res, 200, { ok: true, deletedMessages, chunks: chunks.length });
+}

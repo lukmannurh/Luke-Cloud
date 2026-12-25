@@ -567,12 +567,27 @@ class VFSService {
     collectToDelete(nodeId);
     const idsToDelete = deletedNodes.map(n => n.id);
     
-    if (idsToDelete.length > 0) {
+    // Delete Telegram chunk messages server-side first (best effort per file).
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        for (const n of deletedNodes.filter((x) => x.type === 'file')) {
+          await fetch('/api/storage/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ nodeId: n.id }),
+          }).catch(() => null);
+        }
+      }
+    } catch { /* fall through to DB delete below */ }
+
+    const remainingIds = idsToDelete;
+    if (remainingIds.length > 0) {
       const { error } = await supabase
         .from('vfs_nodes')
         .delete()
         .eq('user_id', userId)
-        .in('id', idsToDelete);
+        .in('id', remainingIds);
         
       if (error) {
         console.error('[FATAL] Supabase deleteNode error:', error);
