@@ -107,7 +107,7 @@ export function UploadGateway({ onUpload, disabled = false, requiresAuth = false
                </svg>
              </div>
              <h2 className="text-2xl font-bold text-slate-100">Drop files to upload</h2>
-             <p className="text-slate-400 mt-2">Release to securely store in Lukman Cloud</p>
+             <p className="text-slate-400 mt-2">Release to securely store in Luke Cloud</p>
            </div>
         </div>
       )}

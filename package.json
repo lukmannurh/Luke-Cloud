@@ -1,8 +1,8 @@
 {
-  "name": "lukman-cloud",
+  "name": "luke-cloud",
   "private": true,
   "version": "0.1.0",
-  "description": "Lukman Cloud \u2014 Encrypted multi-cloud storage aggregator (BYOS model)",
+  "description": "Luke Cloud \u2014 Encrypted multi-cloud storage aggregator (BYOS model)",
   "type": "module",
   "scripts": {
     "dev": "vite --force",

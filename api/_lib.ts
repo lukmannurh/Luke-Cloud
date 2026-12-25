@@ -1,11 +1,12 @@
 /**
- * Shared server-only helpers for Lukman Cloud API functions.
+ * Shared server-only helpers for Luke Cloud API functions.
  * Secrets are read from process.env here and never reach the browser bundle.
  */
 import { createClient } from '@supabase/supabase-js';
 
 export const ALLOWED_ORIGINS = [
   'https://lukman-cloud.vercel.app',
+  'https://luke-cloud.vercel.app',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ];

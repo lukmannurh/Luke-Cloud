@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — Google Drive PKCE & API system (Milestone 1.3)
+ * Luke Cloud — Google Drive PKCE & API system (Milestone 1.3)
  *
  * Implements the browser-native OAuth 2.0 PKCE flow and provides
  * low-level fetch wrappers for Drive appDataFolder operations.

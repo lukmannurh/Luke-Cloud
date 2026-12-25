@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — VFS Metadata Service
+ * Luke Cloud — VFS Metadata Service
  * Milestone 2.2
  *
  * Implements the Directory-Split VFS Metadata model.

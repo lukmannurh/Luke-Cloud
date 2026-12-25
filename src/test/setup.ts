@@ -1,5 +1,5 @@
 /**
- * Vitest global test setup for Lukman Cloud.
+ * Vitest global test setup for Luke Cloud.
  *
  * This file is referenced in vite.config.ts → test.setupFiles.
  * It runs once before each test file.

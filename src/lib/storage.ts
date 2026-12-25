@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — Cryptographic storage (Milestone 1.3)
+ * Luke Cloud — Cryptographic storage (Milestone 1.3)
  *
  * Implements PBKDF2 key derivation and AES-256-GCM encryption using
  * native SubtleCrypto. Manages the IndexedDB `aethervault_secure_vault`

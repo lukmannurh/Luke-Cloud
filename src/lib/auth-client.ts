@@ -32,6 +32,7 @@ export const authClient = {
             data: {
               name: payload.name,
               username: payload.username,
+              invite_code: payload.inviteCode || '',
             }
           }
         });

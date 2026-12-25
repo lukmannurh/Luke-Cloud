@@ -27,20 +27,20 @@ if (missing.length > 0) {
       background: #FAFAFA;
     ">
       <h1 style="margin-top:0; font-size:1.25rem;"> Browser Compatibility Error</h1>
-      <p>Lukman Cloud requires modern browser APIs that are not available in your browser:</p>
+      <p>Luke Cloud requires modern browser APIs that are not available in your browser:</p>
       <ul>
         ${missing.map((name) => `<li><strong>${name}</strong></li>`).join('')}
       </ul>
       <p>Please use a modern browser such as Chrome 90+, Firefox 90+, or Edge 90+ over HTTPS.</p>
     </div>
   `;
-  throw new Error(`[LukmanCloud] Missing required APIs: ${missing.join(', ')}`);
+  throw new Error(`[LukeCloud] Missing required APIs: ${missing.join(', ')}`);
 }
 
 // ── Mount React App ──────────────────────────────────────────────────────────
 const rootElement = document.getElementById('root');
 if (!rootElement) {
-  throw new Error('[LukmanCloud] #root element not found in index.html');
+  throw new Error('[LukeCloud] #root element not found in index.html');
 }
 
 createRoot(rootElement).render(

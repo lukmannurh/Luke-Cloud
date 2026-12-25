@@ -45,7 +45,7 @@ export default async function handler(req: any, res: any) {
       const form = new FormData();
       form.append('chat_id', channelId);
       form.append('document', new Blob([new Uint8Array(body)]), partName);
-      form.append('caption', `Lukman Cloud chunk ${partIndex} of ${filename}`.slice(0, 1000));
+      form.append('caption', `Luke Cloud chunk ${partIndex} of ${filename}`.slice(0, 1000));
       const tg = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
         method: 'POST',
         body: form,

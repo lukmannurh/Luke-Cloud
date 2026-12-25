@@ -90,7 +90,7 @@ export function StorageNodes({
               <img src={logoAsset} alt="Storage" className="w-7 h-7 object-contain opacity-80" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Lukman Cloud Storage</h2>
+              <h2 className="text-xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Luke Cloud Storage</h2>
               <p className="text-sm text-zinc-400">
                 Manage your storage usage, total files, and folder organization in your personal cloud.
               </p>
@@ -161,7 +161,7 @@ export function StorageNodes({
             icon: <Database className="size-4" />,
             iconBg: 'bg-sky-500/10 text-sky-400',
             label: 'Account Plan',
-            value: 'Lukman Cloud Vault',
+            value: 'Luke Cloud Vault',
             sub: 'Unlimited Tier',
           },
         ].map(({ icon, iconBg, label, value, sub }) => (

@@ -10,6 +10,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
@@ -73,6 +74,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
           password,
           name: name || username,
           username: username.toLowerCase(),
+          inviteCode: inviteCode.trim(),
         });
         
         if (signUpError) {
@@ -193,6 +195,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
         password: guestCredentials.password,
         name: `Guest User`,
         username: guestCredentials.username,
+        inviteCode: inviteCode.trim(),
       });
 
       if (guestError) {
@@ -215,7 +218,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
   };
 
   const handleDownloadCredentials = () => {
-    const text = `Lukman Cloud Guest Credentials\n--------------------------\nUsername: ${guestCredentials.username}\nPassword: ${guestCredentials.password}\n\nPlease keep these credentials safe!`;
+    const text = `Luke Cloud Guest Credentials\n--------------------------\nUsername: ${guestCredentials.username}\nPassword: ${guestCredentials.password}\n\nPlease keep these credentials safe!`;
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -248,9 +251,9 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
 
         {/* Brand Mark */}
         <div className="mb-8 text-center flex flex-col items-center">
-          <img src={logoAsset} alt="Lukman Cloud Logo" className="w-16 h-16 object-contain mb-4 drop-shadow-lg" />
+          <img src={logoAsset} alt="Luke Cloud Logo" className="w-16 h-16 object-contain mb-4 drop-shadow-lg" />
           <h1 className="text-2xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-            {showGuestModal ? 'Guest Access Ready' : (isSignUp ? 'Create your account' : 'Sign in to Lukman Cloud')}
+            {showGuestModal ? 'Guest Access Ready' : (isSignUp ? 'Create your account' : 'Sign in to Luke Cloud')}
           </h1>
           {!showGuestModal && (
             <p className="mt-1.5 text-sm text-zinc-400">
@@ -330,6 +333,17 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-400">Invite Code</label>
+                <input
+                  type="text"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  placeholder="Kode undangan dari pemilik"
+                />
+              </div>
+
               <button
                 onClick={handleGuestConfirm}
                 disabled={isGuestLoading}
@@ -405,6 +419,22 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                     </button>
                   </div>
                 </div>
+
+                {isSignUp && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="invite" className="block text-[11px] font-medium uppercase tracking-wider text-zinc-400">Invite Code</label>
+                    <input
+                      id="invite"
+                      name="invite"
+                      type="text"
+                      required
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
+                      placeholder="Kode undangan dari pemilik"
+                    />
+                  </div>
+                )}
 
                 <button
                   type="submit"

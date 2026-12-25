@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — Broadcast Coordinator Service
+ * Luke Cloud — Broadcast Coordinator Service
  * Milestone 2.2
  *
  * Implements leader election across multiple browser tabs using BroadcastChannel

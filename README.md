@@ -1,4 +1,4 @@
-# Lukman Cloud
+# Luke Cloud
 
 Personal cloud storage web app. Files are stored as documents in private
 Telegram channels; metadata (virtual file system) lives in Supabase Postgres.

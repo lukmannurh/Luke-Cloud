@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — Core Type System
+ * Luke Cloud — Core Type System
  * Phase 0 Locked Schema (Milestone 1.2)
  *
  * ALL interfaces in this file are derived from the Phase 0 Technical

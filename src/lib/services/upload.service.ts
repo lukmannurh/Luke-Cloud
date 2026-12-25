@@ -1,6 +1,6 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * Lukman Cloud — Production Upload Service
+ * Luke Cloud — Production Upload Service
  * Milestone 3.0 — Telegram-Primary Multi-Channel Architecture
  *
  * Handles file streams to Telegram (Primary, Unlimited) and optionally
@@ -12,7 +12,7 @@ import { GoogleDriveRef, TelegramRef, TelegramChunk, PooledAccount } from '../..
 import { supabase } from './supabaseClient';
 
 const IDB_STORE_NAME = 'upload_manifests';
-const IDB_NAME = 'LukmanCloud_Uploads';
+const IDB_NAME = 'LukeCloud_Uploads';
 
 async function initUploadDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

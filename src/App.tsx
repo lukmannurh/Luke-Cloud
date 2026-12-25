@@ -79,7 +79,7 @@ const Sidebar = ({
             <div className={`flex flex-col transition-opacity duration-200 min-w-0 ${isSidebarCollapsed ? 'md:opacity-0 md:w-0' : 'opacity-100'}`}>
               <div className="flex items-center gap-2 flex-shrink-0">
                 <img src={logoAsset} alt="Logo" className="w-6 h-6 object-contain hidden md:block flex-shrink-0" />
-                <span className="text-lg font-bold text-white tracking-tight whitespace-nowrap block truncate">Lukman Cloud</span>
+                <span className="text-lg font-bold text-white tracking-tight whitespace-nowrap block truncate">Luke Cloud</span>
               </div>
             </div>
           </div>
@@ -465,15 +465,15 @@ export default function App() {
 
   // SEO / Dynamic Metadata
   useEffect(() => {
-    let title = 'Lukman Cloud';
+    let title = 'Luke Cloud';
     let description = 'Secure and scalable cloud storage for your files.';
     if (currentView === 'vfs') {
-      title = 'My Drive - Lukman Cloud';
+      title = 'My Drive - Luke Cloud';
     } else if (currentView === 'dashboard') {
-      title = 'Dashboard - Lukman Cloud';
-      description = 'View your storage analytics and recent activity on Lukman Cloud.';
+      title = 'Dashboard - Luke Cloud';
+      description = 'View your storage analytics and recent activity on Luke Cloud.';
     } else if (currentView === 'nodes') {
-      title = 'Storage Nodes - Lukman Cloud';
+      title = 'Storage Nodes - Luke Cloud';
       description = 'Manage your distributed storage nodes and secure integration.';
     }
     
@@ -1220,7 +1220,7 @@ export default function App() {
         </button>
         <div className="ml-3 font-bold text-white tracking-tight flex items-center gap-2 text-lg whitespace-nowrap truncate flex-shrink-0">
           <img src={logoAsset} alt="Logo" className="w-6 h-6 object-contain flex-shrink-0" />
-          Lukman Cloud
+          Luke Cloud
         </div>
       </div>
 

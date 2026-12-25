@@ -65,9 +65,9 @@ export default async function handler(req: any, res: any) {
   let text: string;
 
   if (success) {
-    text = `🟢 [LukmanCloud] Supabase Keep-Alive Cron Success\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚡ Response Time: ${duration}ms\n📊 Database Status: ACTIVE\n🤖 Worker Status: OK`;
+    text = `🟢 [LukeCloud] Supabase Keep-Alive Cron Success\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚡ Response Time: ${duration}ms\n📊 Database Status: ACTIVE\n🤖 Worker Status: OK`;
   } else {
-    text = `🔴 [LukmanCloud] Supabase Keep-Alive Cron FAILED\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚠️ Error Details: ${errorMsg}\n🚨 Action Required: Check Supabase DB Status`;
+    text = `🔴 [LukeCloud] Supabase Keep-Alive Cron FAILED\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚠️ Error Details: ${errorMsg}\n🚨 Action Required: Check Supabase DB Status`;
   }
 
   let telegramResult: any = null;
