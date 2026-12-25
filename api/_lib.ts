@@ -105,7 +105,7 @@ export function botTokens(): string[] {
     'VITE_TELEGRAM_BOT_TOKEN_W3', 'VITE_TELEGRAM_BOT_TOKEN_W4',
     'VITE_TELEGRAM_BOT_TOKEN_W5',
   ];
-  return [...new Set(names.map((n) => process.env[n]).filter(Boolean) as string[])];
+  return [...new Set(names.map((n) => process.env[n]?.trim()).filter(Boolean) as string[])];
 }
 
 export function telegramApiCreds(): { apiId: number; apiHash: string } {
