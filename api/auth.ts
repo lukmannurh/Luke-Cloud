@@ -1,13 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
+import { applyCors, rateLimited, clientIp } from './_lib.js';
 
 const getEnv = (nodeKey: string, viteKey: string): string => {
   if (typeof process !== 'undefined' && process.env) {
     if (process.env[nodeKey]) return process.env[nodeKey] as string;
     if (process.env[viteKey]) return process.env[viteKey] as string;
   }
-  // @ts-ignore
+  // @ts-expect-error -- runtime env access
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env[viteKey]) {
-    // @ts-ignore
+    // @ts-expect-error -- runtime env access
     return import.meta.env[viteKey] as string;
   }
   return "";
@@ -21,14 +22,10 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 });
 
 export default async function authHandler(req: any, res: any) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cookie');
-  res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt');
-
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 200;
-    return res.end();
+  if (applyCors(req, res)) return;
+  if (req.method === 'POST' && rateLimited(`auth:${clientIp(req)}`, 60, 15 * 60 * 1000)) {
+    res.statusCode = 429;
+    return res.end(JSON.stringify({ error: 'Too many attempts, try again later' }));
   }
 
   const url = req.url || '';
@@ -101,6 +98,6 @@ export default async function authHandler(req: any, res: any) {
   } catch (error: any) {
     console.error('Custom Auth Error:', error);
     res.statusCode = error.status || 500;
-    res.end(JSON.stringify({ error: 'Internal Server Error', details: error?.message }));
+    res.end(JSON.stringify({ error: error?.status && error.status < 500 ? 'Authentication failed' : 'Internal Server Error' }));
   }
 }

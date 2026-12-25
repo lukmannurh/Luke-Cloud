@@ -85,7 +85,7 @@ export const parseParts = (node: any): TelegramChunkInfo[] => {
           const parsed = JSON.parse(node.parts);
           const res = extractChunks(parsed);
           if (res.length > 0) return res;
-        } catch (e) {}
+        } catch { /* ignore */ }
       }
     }
 
@@ -98,7 +98,7 @@ export const parseParts = (node: any): TelegramChunkInfo[] => {
           const parsed = JSON.parse(node.blocks);
           const res = extractChunks(parsed);
           if (res.length > 0) return res;
-        } catch (e) {}
+        } catch { /* ignore */ }
       }
     }
   }
@@ -192,260 +192,73 @@ export class DownloadService {
    * Streams a file from Telegram using multi-part chunks.
    * Concatenates the chunks and performs a strict SHA-256 reliability check.
    */
-  public async downloadFromTelegram(
-    ref: TelegramRef | any, 
-    workers: Worker[],
+  /** Segment download through the server API. Access (owner/shared) is
+   *  enforced server-side by RLS; no Telegram credentials in the browser. */
+  public async downloadNodeById(
+    nodeId: string,
+    totalSize: number,
     onProgress?: (progress: number, speedText?: string) => void,
-    mimeType?: string,
-    explicitChannelId?: string
+    mimeType?: string
   ): Promise<Blob> {
-    
-    if (onProgress) onProgress(0, '');
-
-    let chunks = parseParts(ref);
-    if ((!chunks || chunks.length === 0) && ref?.id) {
-      console.warn('[VFS] Fallback: Fetching raw record from DB for node', ref.id);
-      const { supabase } = await import('./supabaseClient');
-      const { data: dbNode } = await supabase.from('vfs_nodes').select('*').eq('id', ref.id).maybeSingle();
-      if (dbNode) {
-        chunks = parseParts({
-          rawRef: dbNode.raw_ref,
-          parts: dbNode.parts,
-          blocks: dbNode.blocks,
-          telegram_file_id: dbNode.telegram_file_id || dbNode.telegramfileid,
-          size: dbNode.size
-        });
-      }
-    }
-
-    if (!chunks || chunks.length === 0) {
-      throw new Error("File metadata or storage blocks are missing from VFS record");
-    }
-
-    const activeChannelId = explicitChannelId || ref?.channelId || ref?.telegram_channel_id || ref?.storageRef?.channel_id || '';
-
-    // 1. Single Chunk Bypass: Instantly resolve to Blob without ReadableStream pooling
-    if (chunks.length === 1) {
-      const chunk = chunks[0];
-      const activeWorker = workers[0];
-      const requestId = crypto.randomUUID();
-      
-      const chunkData = await new Promise<ArrayBuffer>((resolve, reject) => {
-        const handler = (event: MessageEvent) => {
-          const msg = event.data;
-          if (msg.requestId !== requestId) return;
-
-          if (msg.type === 'DOWNLOAD_PROGRESS') {
-            if (onProgress) onProgress(msg.progress, '');
-          } else if (msg.type === 'DOWNLOAD_COMPLETE') {
-            activeWorker.removeEventListener('message', handler);
-            resolve(msg.data);
-          } else if (msg.type === 'DOWNLOAD_ERROR') {
-            activeWorker.removeEventListener('message', handler);
-            reject(new Error(msg.error));
-          }
-        };
-
-        activeWorker.addEventListener('message', handler);
-        activeWorker.postMessage({
-          type: 'DOWNLOAD_FILE',
-          messageId: chunk.messageId,
-          channelId: activeChannelId,
-          expectedHash: '',
-          requestId
-        });
+    const { supabase } = await import('./supabaseClient');
+    const { data: { session } } = await supabase.auth.getSession();
+    const SEGMENT = 4 * 1024 * 1024;
+    const parts: BlobPart[] = [];
+    let offset = 0;
+    let knownTotal = totalSize || 0;
+    const started = Date.now();
+    while (knownTotal === 0 || offset < knownTotal) {
+      const res = await fetch('/api/storage/download', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({ nodeId, offset, length: SEGMENT }),
       });
-
-      const finalBlob = mimeType ? new Blob([chunkData], { type: mimeType }) : new Blob([chunkData]);
-      if (onProgress) onProgress(1.0, 'Done');
-      return finalBlob;
-    }
-
-    // 2. Setup Native ReadableStream to prevent main-thread memory exhaustion (Multi-part files)
-    const stream = new ReadableStream({
-      async start(controller) {
-        let loadedBytes = 0;
-        let lastTime = Date.now();
-        let lastLoaded = 0;
-        const totalSize = chunks.reduce((acc, c) => acc + c.chunkSize, 0) || Number(ref.size || 0);
-
-        let currentWorkerIndex = 0;
-        for (let i = 0; i < chunks.length; i++) {
-          const chunk = chunks[i];
-          
-          // Skip round-robin if there is only 1 temporary worker (anonymous single-session download)
-          const activeWorker = workers.length === 1 ? workers[0] : workers[currentWorkerIndex];
-          if (workers.length > 1) {
-            currentWorkerIndex = (currentWorkerIndex + 1) % workers.length;
-          }
-          
-          const requestId = crypto.randomUUID();
-
-          try {
-            const chunkData = await new Promise<ArrayBuffer>((resolve, reject) => {
-              const handler = (event: MessageEvent) => {
-                const msg = event.data;
-                if (msg.requestId !== requestId) return;
-
-                if (msg.type === 'DOWNLOAD_PROGRESS') {
-                  const currentLoaded = loadedBytes + (msg.progress * chunk.chunkSize);
-                  const overallProgress = totalSize > 0 ? currentLoaded / totalSize : 0.5;
-                  
-                  // Calculate Speed
-                  const now = Date.now();
-                  const deltaT = (now - lastTime) / 1000;
-                  let speedText = '';
-                  if (deltaT >= 0.5) {
-                    const speed = (currentLoaded - lastLoaded) / deltaT / (1024 * 1024);
-                    speedText = `${speed.toFixed(1)} MB/s`;
-                    lastTime = now;
-                    lastLoaded = currentLoaded;
-                  }
-
-                  if (onProgress) onProgress(Math.min(1.0, Math.max(0, overallProgress)), speedText);
-                } else if (msg.type === 'DOWNLOAD_COMPLETE') {
-                  activeWorker.removeEventListener('message', handler);
-                  resolve(msg.data);
-                } else if (msg.type === 'DOWNLOAD_ERROR') {
-                  activeWorker.removeEventListener('message', handler);
-                  reject(new Error(msg.error));
-                }
-              };
-
-              activeWorker.addEventListener('message', handler);
-              activeWorker.postMessage({
-                type: 'DOWNLOAD_FILE',
-                messageId: chunk.messageId,
-                channelId: activeChannelId,
-                expectedHash: '',
-                requestId
-              });
-            });
-
-            loadedBytes += chunkData.byteLength;
-            controller.enqueue(new Uint8Array(chunkData));
-          } catch (err: any) {
-            console.error('[DownloadService] Decryption or network error on chunk:', err);
-            controller.error(err);
-            throw err;
-          }
-        }
-        controller.close();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({} as any));
+        throw new Error((err as any).error || `Download failed (HTTP ${res.status})`);
       }
-    });
-
-    // 2. Stream to Blob (bypassing ArrayBuffer aggregation)
-    const response = new Response(stream);
-    const blob = await response.blob();
-    const finalBlob = mimeType ? new Blob([blob], { type: mimeType }) : blob;
-    
-    if (onProgress) onProgress(1.0, '');
-    return finalBlob;
+      const totalHeader = Number(res.headers.get('X-Total-Size') || 0);
+      if (totalHeader > 0) knownTotal = totalHeader;
+      const buf = await res.arrayBuffer();
+      if (!buf.byteLength) break;
+      parts.push(buf);
+      offset += buf.byteLength;
+      if (onProgress && knownTotal > 0) {
+        const secs = Math.max(0.1, (Date.now() - started) / 1000);
+        onProgress(Math.min(1, offset / knownTotal), `${(offset / secs / 1048576).toFixed(1)} MB/s`);
+      }
+      if (buf.byteLength < SEGMENT) break;
+    }
+    if (onProgress) onProgress(1, 'Done');
+    return new Blob(parts, mimeType ? { type: mimeType } : undefined);
   }
 
-  /**
-   * Aggregates chunks into Uint8Array and returns a Blob.
-   */
+  public async downloadFromTelegram(
+    ref: TelegramRef | any,
+    _workers?: Worker[],
+    onProgress?: (progress: number, speedText?: string) => void,
+    mimeType?: string,
+    _explicitChannelId?: string
+  ): Promise<Blob> {
+    const nodeId = ref?.nodeId || ref?.id;
+    if (!nodeId) throw new Error('Missing node id for server download');
+    return this.downloadNodeById(nodeId, Number(ref?.size || 0), onProgress, mimeType);
+  }
+
   public async streamDownloadFromTelegram(
-    ref: TelegramRef | any, 
-    workers: Worker[],
-    fileName: string,
+    ref: TelegramRef | any,
+    _workers: Worker[],
+    _fileName: string,
     fileSize: number,
     onProgress?: (progress: number, speedText?: string) => void,
-    explicitChannelId?: string
+    _explicitChannelId?: string
   ): Promise<Blob> {
-    
-    if (onProgress) onProgress(0, '');
-
-    let chunks = parseParts(ref);
-    if ((!chunks || chunks.length === 0) && ref?.id) {
-      console.warn('[VFS] Fallback: Fetching raw record from DB for node', ref.id);
-      const { supabase } = await import('./supabaseClient');
-      const { data: dbNode } = await supabase.from('vfs_nodes').select('*').eq('id', ref.id).maybeSingle();
-      if (dbNode) {
-        chunks = parseParts({
-          rawRef: dbNode.raw_ref,
-          parts: dbNode.parts,
-          blocks: dbNode.blocks,
-          telegram_file_id: dbNode.telegram_file_id || dbNode.telegramfileid,
-          size: dbNode.size
-        });
-      }
-    }
-
-    if (!chunks || chunks.length === 0) {
-      throw new Error("File metadata or storage blocks are missing from VFS record");
-    }
-
-    const activeChannelId = explicitChannelId || ref?.channelId || ref?.telegram_channel_id || ref?.storageRef?.channel_id || '';
-    
-    let loadedBytes = 0;
-    let lastTime = Date.now();
-    let lastLoaded = 0;
-    const totalSize = chunks.reduce((acc, c) => acc + c.chunkSize, 0) || fileSize || 0;
-    
-    const fullBuffer = new Uint8Array(totalSize);
-
-    let currentWorkerIndex = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      
-      const activeWorker = workers.length === 1 ? workers[0] : workers[currentWorkerIndex];
-      if (workers.length > 1) {
-        currentWorkerIndex = (currentWorkerIndex + 1) % workers.length;
-      }
-      
-      const requestId = crypto.randomUUID();
-
-      try {
-        const chunkData = await new Promise<ArrayBuffer>((resolve, reject) => {
-          const handler = (event: MessageEvent) => {
-            const msg = event.data;
-            if (msg.requestId !== requestId) return;
-
-            if (msg.type === 'DOWNLOAD_PROGRESS') {
-              const currentLoaded = loadedBytes + (msg.progress * chunk.chunkSize);
-              const overallProgress = totalSize > 0 ? currentLoaded / totalSize : 0.5;
-              
-              const now = Date.now();
-              const deltaT = (now - lastTime) / 1000;
-              let speedText = '';
-              if (deltaT >= 0.5) {
-                const speed = (currentLoaded - lastLoaded) / deltaT / (1024 * 1024);
-                speedText = `${speed.toFixed(1)} MB/s`;
-                lastTime = now;
-                lastLoaded = currentLoaded;
-              }
-
-              if (onProgress) onProgress(Math.min(1.0, Math.max(0, overallProgress)), speedText);
-            } else if (msg.type === 'DOWNLOAD_COMPLETE') {
-              activeWorker.removeEventListener('message', handler);
-              resolve(msg.data);
-            } else if (msg.type === 'DOWNLOAD_ERROR') {
-              activeWorker.removeEventListener('message', handler);
-              reject(new Error(msg.error));
-            }
-          };
-
-          activeWorker.addEventListener('message', handler);
-          activeWorker.postMessage({
-            type: 'DOWNLOAD_FILE',
-            messageId: chunk.messageId,
-            channelId: activeChannelId,
-            expectedHash: '',
-            requestId
-          });
-        });
-
-        fullBuffer.set(new Uint8Array(chunkData), loadedBytes);
-        loadedBytes += chunkData.byteLength;
-      } catch (err: any) {
-        console.error('[DownloadService] Decryption or network error on chunk:', err);
-        throw err;
-      }
-    }
-    if (onProgress) onProgress(1.0, 'Done');
-    return new Blob([fullBuffer]);
+    const nodeId = ref?.nodeId || ref?.id;
+    if (!nodeId) throw new Error('Missing node id for server download');
+    return this.downloadNodeById(nodeId, fileSize, onProgress);
   }
 }
 

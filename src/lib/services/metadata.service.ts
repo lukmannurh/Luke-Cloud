@@ -114,7 +114,7 @@ export class MetadataService {
           console.warn(`[MetadataService] 412 Precondition Failed on attempt ${attempt} for folder ${doc.folderId}`);
           
           if (attempt === attempts) {
-            throw new Error(`Failed to save folder ${doc.folderId} after ${attempts} attempts due to concurrent modifications.`);
+            throw new Error(`Failed to save folder ${doc.folderId} after ${attempts} attempts due to concurrent modifications.`, { cause: error });
           }
 
           // Merge Strategy:

@@ -171,6 +171,8 @@ export interface GoogleDriveRef {
  * INVARIANT INV-02: chunks[i].partIndex === i for all i (0-based, sequential)
  */
 export interface TelegramRef {
+  /** 2 = server Bot API chunks; absent = legacy MTProto message chunks */
+  version?: number;
   provider: 'telegram';
   /** Numeric Telegram channel ID as string (e.g. '-1001234567890') */
   channelId: string;
@@ -202,6 +204,10 @@ export interface TelegramChunk {
   messageId: number;
   /** Byte size of this specific chunk — sum of all chunkSize values == original file size */
   chunkSize: number;
+  /** v2 (server Bot API) chunk file_id; absent on legacy MTProto chunks */
+  fileId?: string;
+  /** Channel holding this chunk (v2) */
+  channelId?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

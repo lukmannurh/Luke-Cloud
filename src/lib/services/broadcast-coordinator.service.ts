@@ -199,7 +199,7 @@ class BroadcastCoordinatorService {
         }
         break;
 
-      case 'metadata_write_complete':
+      case 'metadata_write_complete': {
         const req = this.activeWriteRequests.get(msg.requestId);
         if (req) {
           if (msg.success) req.resolve(true);
@@ -207,6 +207,7 @@ class BroadcastCoordinatorService {
           this.activeWriteRequests.delete(msg.requestId);
         }
         break;
+      }
     }
 
     // Dispatch to registered handlers

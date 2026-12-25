@@ -97,89 +97,8 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
              let url: string | null = null;
              
              if (vfsNode.rawRef?.provider === 'telegram' || vfsNode.telegramChannelId) {
-                const BOT_POOL = [
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_P,
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W1,
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W2,
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W3,
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W4,
-                  import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W5
-                ].filter(Boolean) as string[];
-                
-                if (BOT_POOL.length === 0) {
-                  console.error('[Share] Critical: No VITE_TELEGRAM_BOT_TOKEN environment variables found.');
-                  throw new Error('Storage Nodes Offline: Missing Telegram Bot Tokens');
-                }
-                let availableTokens = [...BOT_POOL];
-                let activeWorker: Worker | null = null;
-                let connected = false;
-
-                while (!connected && availableTokens.length > 0) {
-                  const randomToken = availableTokens[Math.floor(Math.random() * availableTokens.length)];
-                  activeWorker = new Worker(new URL('../../workers/telegram.worker.ts', import.meta.url), { type: 'module' });
-                  
-                  const connectPromise = new Promise<boolean>((resolve) => {
-                    let isResolved = false;
-                    const timeout = setTimeout(() => {
-                      if (!isResolved) {
-                        isResolved = true;
-                        activeWorker?.terminate();
-                        resolve(false);
-                      }
-                    }, 10000);
-
-                    const handler = (msg: MessageEvent) => {
-                      if (isResolved) return;
-                      if (msg.data.type === 'WORKER_READY') {
-                        isResolved = true;
-                        clearTimeout(timeout);
-                        activeWorker?.removeEventListener('message', handler);
-                        resolve(true);
-                      } else if (msg.data.type === 'ERROR' && (msg.data.message.includes('ACCESS_TOKEN_EXPIRED') || msg.data.message.includes('ImportBotAuthorization') || msg.data.message.includes('timed out'))) {
-                        isResolved = true;
-                        clearTimeout(timeout);
-                        activeWorker?.removeEventListener('message', handler);
-                        activeWorker?.terminate();
-                        resolve(false);
-                      }
-                    };
-                    activeWorker.addEventListener('message', handler);
-                    activeWorker.postMessage({ 
-                      type: 'CONNECT', 
-                      payload: {
-                        apiId: 35691342, 
-                        apiHash: '84d8f1a2c0e9c4c09cff23316db186ec',
-                        token: randomToken
-                      }
-                    });
-                  });
-
-                  connected = await connectPromise;
-                  if (!connected) {
-                    availableTokens = availableTokens.filter(t => t !== randomToken);
-                    console.warn('[Share] Preview Token failed auth, blacklisted slot. Retrying...');
-                  }
-                }
-
-                if (!connected || !activeWorker) {
-                  throw new Error('All storage nodes failed authentication.');
-                }
-                
-                
-                let ref = vfsNode.rawRef;
-                if (!ref || !ref.chunks) {
-                   ref = {
-                     provider: 'telegram',
-                     channel_id: vfsNode.telegramChannelId || vfsNode.rawRef?.channelId || '',
-                     message_id: vfsNode.rawRef?.chunks?.[0]?.messageId || 0,
-                     chunks: vfsNode.rawRef?.chunks || []
-                   } as any;
-                }
-                                // TASK 2: Strict 7-second timeout race for preview decryption
-                 const downloadPromise = downloadService.downloadFromTelegram(ref as any, [activeWorker], undefined, vfsNode.mimeType, vfsNode.telegramChannelId);
-                 const timeoutPromise = new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Preview timed out after 7s')), 7000));
-                 
-                 url = await Promise.race([downloadPromise, timeoutPromise]) as string;
+                const blob = await downloadService.downloadNodeById(vfsNode.id, vfsNode.size, undefined, vfsNode.mimeType);
+                url = URL.createObjectURL(blob);
              }
 
              if (url) {
@@ -322,117 +241,21 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
                   }
                   
                   if (node.rawRef?.provider === 'telegram' || node.telegramChannelId) {
-                    const BOT_POOL = [
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_P,
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W1,
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W2,
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W3,
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W4,
-                      import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W5
-                    ].filter(Boolean) as string[];
-                    
-                    if (BOT_POOL.length === 0) {
-                      alert('System Error: Target connection keys missing from production bundle. Re-build required.');
-                      throw new Error('Storage Nodes Offline: Missing Telegram Bot Tokens');
-                    }
-                    let availableTokens = [...BOT_POOL];
-                    let activeWorker: Worker | null = null;
-                    let connected = false;
-
-                    while (!connected && availableTokens.length > 0) {
-                      const randomToken = availableTokens[Math.floor(Math.random() * availableTokens.length)];
-                      activeWorker = new Worker(new URL('../../workers/telegram.worker.ts', import.meta.url), { type: 'module' });
-                      
-                      const connectPromise = new Promise<boolean>((resolve) => {
-                        let isResolved = false;
-                        const timeout = setTimeout(() => {
-                          console.log('[Share Debug] connectPromise timeout fired after 10s for token', randomToken.substring(0, 5));
-                          if (!isResolved) {
-                            isResolved = true;
-                            activeWorker?.terminate();
-                            resolve(false);
-                          }
-                        }, 10000);
-
-                        const handler = (msg: MessageEvent) => {
-                          console.log('[Share Debug] Worker message received:', msg.data.type, msg.data.state || '', msg.data.error || msg.data.message || '');
-                          if (isResolved) return;
-                          if (msg.data.type === 'WORKER_READY') {
-                            console.log('[Share Debug] WORKER_READY received');
-                            isResolved = true;
-                            clearTimeout(timeout);
-                            activeWorker?.removeEventListener('message', handler);
-                            resolve(true);
-                          } else if (msg.data.type === 'ERROR' || msg.data.type === 'DOWNLOAD_ERROR' || (msg.data.type === 'STATE_CHANGE' && msg.data.state === 'DISCONNECTED')) {
-                            console.log('[Share Debug] Error or Disconnected received. Resolving false.');
-                            isResolved = true;
-                            clearTimeout(timeout);
-                            activeWorker?.removeEventListener('message', handler);
-                            activeWorker?.terminate();
-                            resolve(false);
-                          }
-                        };
-                        activeWorker.addEventListener('message', handler);
-                        activeWorker.postMessage({ 
-                          type: 'CONNECT', 
-                          payload: {
-                            apiId: 35691342, 
-                            apiHash: '84d8f1a2c0e9c4c09cff23316db186ec',
-                            token: randomToken
-                          }
-                        });
-                      });
-
-                      connected = await connectPromise;
-                      console.log('[Share Debug] connectPromise resolved with:', connected);
-                      if (!connected) {
-                        availableTokens = availableTokens.filter(t => t !== randomToken);
-                        console.warn('[Share] Download Token failed auth, blacklisted slot. Retrying... (Remaining:', availableTokens.length, ')');
-                      }
-                    }
-
-                    console.log('[Share Debug] Exited while loop. connected =', connected);
-                    if (!connected || !activeWorker) {
-                      console.log('[Share Debug] Throwing All storage nodes failed authentication.');
-                      throw new Error('All storage nodes failed authentication.');
-                    }
-                    
-                    let ref = node.rawRef;
-                    if (!ref || !ref.chunks) {
-                       ref = {
-                         provider: 'telegram',
-                         channelId: node.telegramChannelId || node.rawRef?.channelId || node.rawRef?.channel_id || '',
-                         chunks: node.rawRef?.chunks || (node.rawRef?.messageId || node.rawRef?.message_id ? [{ messageId: node.rawRef?.messageId || node.rawRef?.message_id, chunkSize: node.size }] : [])
-                       } as any;
-                    }
-                    
-                    console.log('[Share] Initiating native streaming download directly via Worker...');
                     if (setDownloadProgress) {
                       setDownloadProgress({ status: 'downloading', progress: 0, fileName: node.name, isMinimized: false });
                     }
-                    streamSaver.mitm = window.location.origin + '/mitm.html?v=2';
-                    const blob = await downloadService.streamDownloadFromTelegram(
-                      ref as any,
-                      [activeWorker!],
-                      node.name,
-                      node.size,
-                      (progress, speedText) => {
-                        const percent = Math.min(100, Math.max(0, Math.round(progress * 100)));
-                        if (setDownloadProgress) {
-                          setDownloadProgress(prev => ({ ...prev, progress: percent }));
-                        }
-                        console.log(`[Share] Download progress: ${percent}%`);
-                      },
-                      node.telegramChannelId || ref.channelId || ref.channel_id
-                    );
+                    const blob = await downloadService.downloadNodeById(node.id, node.size, (progress) => {
+                      const percent = Math.min(100, Math.max(0, Math.round(progress * 100)));
+                      if (setDownloadProgress) {
+                        setDownloadProgress(prev => ({ ...prev, progress: percent }));
+                      }
+                    }, node.mimeType);
                     import('../../lib/services/download.service').then(m => m.saveBlobToDevice(blob, node.name));
-                    
                     setDownloadStatus('idle');
                     if (setDownloadProgress) {
                       setDownloadProgress(prev => ({ ...prev, status: 'success', progress: 100 }));
                       setTimeout(() => setDownloadProgress(prev => prev.status === 'success' ? { status: 'idle', progress: 0, fileName: '' } : prev), 3000);
                     }
-                    console.log('[Share] Download successfully completed');
                   }
                 } catch (err: any) {
                   console.error('[Share] Direct download failed explicitly:', err);

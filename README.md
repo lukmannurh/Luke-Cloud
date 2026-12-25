@@ -1,52 +1,51 @@
 # Lukman Cloud
 
-**A modern, high-performance web cloud storage system.**
+Personal cloud storage web app. Files are stored as documents in private
+Telegram channels; metadata (virtual file system) lives in Supabase Postgres.
 
-Lukman Cloud is an advanced cloud storage application providing a seamless and highly responsive virtual file system (VFS). It empowers users with real-time storage management, elegant file hierarchy visualization, and deep integration with cloud backend providers.
+## Architecture (post 2026-12-25 security overhaul)
 
-## Key Features
+- **Frontend**: React + Vite + TypeScript. The browser bundle contains no
+  Telegram credentials and no MTProto client.
+- **API** (`api/`, Vercel Functions): all Telegram access is server-side.
+  - `POST /api/storage/upload` — authenticated (Supabase JWT), raw chunk
+    body up to 4MB, stored via Bot API `sendDocument`. The client uploads
+    3.5MB chunks and saves a versioned `raw_ref` (version 2) with Bot API
+    `file_id`s.
+  - `POST /api/storage/download` — segment download (up to 4MB per call).
+    Access is decided by Supabase RLS with the caller's JWT (owner) or
+    anonymously for shared nodes only. Legacy files (MTProto message-id
+    refs) are fetched server-side with GramJS using a server bot token.
+  - `POST /api/notify` — authenticated, chat allowlist, rate limited.
+  - `POST /api/auth/*` — Supabase Auth proxy, origin-restricted CORS.
+- **Database**: Supabase Postgres with RLS. `vfs_nodes` is owner-only plus
+  shared-node read; `user` rows are own-row only (username checks go through
+  the `username_available` RPC). See `supabase/migrations/`.
 
-- **Multi-User Authentication**: Securely support both Google OAuth users and instant Guest sessions via Better Auth.
-- **Telegram-Backed Chunked Uploads**: Experience ultra-fast, chunked file uploads utilizing GramJS for robust cloud storage via Telegram channels.
-- **Deep Subfolder Hierarchy**: Effortlessly navigate complex folder structures using the Supabase-powered VFS graph, complete with intuitive breadcrumbs.
-- **Dynamic File Size Formatting**: Intelligently renders file sizes in KB, MB, and GB based on precise threshold calculations for pristine readability.
-- **Modern Responsive Design**: Fully optimized for both Desktop and Mobile experiences with a premium glassmorphism interface, powered by Tailwind CSS and Radix UI primitives.
-- **Self-Healing State**: Rigorous React state isolation and synchronization mechanisms ensure your UI reflects exact database truth instantly.
+## Honest limits
 
-## Tech Stack
+- Files are **not end-to-end encrypted**. They are stored on Telegram
+  servers as ordinary documents. Local credential records are encrypted
+  with a per-device key in IndexedDB; that protects only this device.
+- Upload/download move in ~4MB segments through serverless functions, so
+  very large files take many requests. Bot API download of a chunk is
+  capped by Telegram at 20MB per file; chunks are 3.5MB, so this is fine.
+- Telegram channel storage depends on the bots remaining admins of the
+  storage channels. Rotate bot tokens in BotFather if they ever leak and
+  update the server env vars (`TELEGRAM_BOT_TOKEN*`, no `VITE_` prefix).
 
-- **Frontend**: React, Vite, TypeScript, Tailwind CSS, Radix UI.
-- **Backend/VFS**: Supabase (PostgreSQL), Supabase RPC, Better Auth (Google OAuth).
-- **Storage Backend**: GramJS (Telegram Cloud).
+## Development
 
-## Local Development Setup
+```bash
+npm install
+cp .env.example .env   # fill browser-visible values; server secrets stay in Vercel env
+npm run dev
+npm test
+npm run type-check
+npm run lint
+npm run build
+```
 
-1. **Clone and Install dependencies**
-   ```bash
-   git clone https://github.com/lukmannurh/Lukman-Cloud.git
-   cd Lukman-Cloud
-   npm install
-   ```
-
-2. **Configure Environment Variables**
-   Create a `.env` file based on `.env.example` (or configure locally):
-   ```env
-   VITE_SUPABASE_URL=your-supabase-url
-   VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
-   VITE_TELEGRAM_API_ID=your-api-id
-   VITE_TELEGRAM_API_HASH=your-api-hash
-   VITE_TELEGRAM_BOT_TOKEN=your-bot-token
-   VITE_TELEGRAM_CHANNEL_ID=your-channel-id
-   ```
-
-3. **Run the Development Server**
-   ```bash
-   npm run dev
-   ```
-
-## Deployment
-
-Lukman Cloud is fully optimized for Vercel. 
-1. Connect your GitHub repository to Vercel.
-2. Add your `VITE_...` environment variables in the Vercel project settings.
-3. Deploy! The Vercel build pipeline will automatically execute `npm run build` using the Vite production config.
+Deploy: Vercel project `lukman-cloud`. Server env vars required:
+`TELEGRAM_BOT_TOKEN*`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`,
+`CRON_SECRET`, plus `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.

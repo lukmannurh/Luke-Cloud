@@ -19,7 +19,7 @@ import { FileExplorer } from './components/dashboard/FileExplorer';
 import { StorageNodes, TransferTask } from './components/dashboard/StorageNodes';
 import { ExecutiveDashboard } from './components/dashboard/ExecutiveDashboard';
 import { UploadGateway } from './components/dashboard/UploadGateway';
-import { AnonymousShareView } from './components/share/AnonymousShareView';
+const AnonymousShareView = React.lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 
 import { VFSNode, AppConfig, PooledAccount, isGoogleDriveRef, isTelegramRef, GoogleDriveRef, TelegramRef } from './types';
 import { calculateTotalStorage } from './lib/file-categories';
@@ -424,7 +424,6 @@ export default function App() {
 
   // Core Services State
   const [accounts, setAccounts] = useState<PooledAccount[]>([]);
-  const workerPoolRef = useRef<Worker[]>([]);
 
   // Defensive URL route helpers
   const getViewFromPath = (): 'dashboard' | 'vfs' | 'nodes' => {
@@ -639,15 +638,6 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    return () => {
-      workerPoolRef.current.forEach(w => {
-        w.postMessage({ type: 'DISCONNECT' });
-        w.terminate();
-      });
-      workerPoolRef.current = [];
-    };
-  }, []);
 
   useEffect(() => {
     if (activeUser) {
@@ -752,55 +742,6 @@ export default function App() {
   // ── Upload Logic (Telegram-Primary, GDrive Optional Mirror) ───────────────
   const handleUploadFiles = async (files: File[]) => {
 
-    // Ensure the Telegram worker is warm
-    if (workerPoolRef.current.length === 0) {
-      const BOT_POOL = [
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_P,
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W1,
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W2,
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W3,
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W4,
-        import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W5
-      ].filter(Boolean) as string[];
-      
-      if (BOT_POOL.length === 0) {
-        console.error('[App] Critical: No VITE_TELEGRAM_BOT_TOKEN environment variables found.');
-        throw new Error('Storage Nodes Offline: Missing Telegram Bot Tokens');
-      }
-      let availableTokens = [...BOT_POOL];
-      const createWorker = (token: string, index: number): Worker => {
-        const w = new Worker(new URL('./workers/telegram.worker.ts', import.meta.url), { type: 'module' });
-        w.onerror = (e) => {
-          e.preventDefault();
-          console.error('[Worker] Fatal error:', e.message);
-        };
-        const msgHandler = (msg: MessageEvent) => {
-          if (msg.data.type === 'ERROR' && (msg.data.message.includes('ACCESS_TOKEN_EXPIRED') || msg.data.message.includes('ImportBotAuthorization'))) {
-            w.removeEventListener('message', msgHandler);
-            console.warn(`[App] Token fail-over triggered. Evicting invalid token at slot ${index}.`);
-            availableTokens = availableTokens.filter(t => t !== token);
-            if (availableTokens.length > 0) {
-              const nextToken = availableTokens[Math.floor(Math.random() * availableTokens.length)];
-              console.log(`[App] Spinning up healthy worker with fallback token...`);
-              workerPoolRef.current[index] = createWorker(nextToken, index);
-            }
-          }
-        };
-        w.addEventListener('message', msgHandler);
-        w.postMessage({
-          type: 'CONNECT',
-          payload: {
-            apiId: 35691342,
-            apiHash: '84d8f1a2c0e9c4c09cff23316db186ec',
-            token: token
-          }
-        });
-        return w;
-      };
-
-      workerPoolRef.current = BOT_POOL.map((token, i) => createWorker(token, i));
-    }
-
     const ensurePathExists = async (pathStr: string, rootFolderId: string): Promise<string> => {
       if (!pathStr || pathStr === '') return rootFolderId;
       const parts = pathStr.split('/');
@@ -848,8 +789,8 @@ export default function App() {
 
         const tgRef = await uploadService.uploadToTelegram(
           file,
-          '', // overridden internally by routing matrix
-          workerPoolRef.current,
+          '',
+          undefined,
           (progress, speedText) => {
             const pct = Math.min(100, Math.max(0, progress * 100));
             const displayStatus = speedText ? `Cloud Core — ${pct.toFixed(0)}% • ${speedText}` : `Cloud Core — ${pct.toFixed(0)}%`;
@@ -1021,7 +962,7 @@ export default function App() {
                 })
               });
               const data = await res.json();
-              if (!res.ok) throw new Error('Token refresh failed: ' + (data.error_description || data.error));
+              if (!res.ok) throw new Error('Token refresh failed: ' + (data.error_description || data.error), { cause: err });
               
               targetAccount = {
                 ...targetAccount,
@@ -1045,60 +986,9 @@ export default function App() {
             }
           }
         } else if (isTelegramRef(ref as any)) {
-          if (workerPoolRef.current.length === 0) {
-            console.warn('[App] Telegram worker pool not connected. Lazy-warming up MTProto process...');
-            const BOT_POOL = [
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_P,
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W1,
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W2,
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W3,
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W4,
-              import.meta.env.VITE_TELEGRAM_BOT_TOKEN_W5
-            ].filter(Boolean) as string[];
-            
-            if (BOT_POOL.length === 0) {
-              console.error('[App] Critical: No VITE_TELEGRAM_BOT_TOKEN environment variables found.');
-              throw new Error('Storage Nodes Offline: Missing Telegram Bot Tokens');
-            }
-            let availableTokens = [...BOT_POOL];
-            const createWorker = (token: string, index: number): Worker => {
-              const w = new Worker(new URL('./workers/telegram.worker.ts', import.meta.url), { type: 'module' });
-              w.onerror = (e) => {
-                e.preventDefault();
-                setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: `Error: Worker crashed` } : t));
-              };
-              const msgHandler = (msg: MessageEvent) => {
-                if (msg.data.type === 'ERROR' && (msg.data.message.includes('ACCESS_TOKEN_EXPIRED') || msg.data.message.includes('ImportBotAuthorization'))) {
-                  w.removeEventListener('message', msgHandler);
-                  console.warn(`[App] Token fail-over triggered (DL). Evicting invalid token at slot ${index}.`);
-                  availableTokens = availableTokens.filter(t => t !== token);
-                  if (availableTokens.length > 0) {
-                    const nextToken = availableTokens[Math.floor(Math.random() * availableTokens.length)];
-                    console.log(`[App] Spinning up healthy worker with fallback token...`);
-                    workerPoolRef.current[index] = createWorker(nextToken, index);
-                  }
-                }
-              };
-              w.addEventListener('message', msgHandler);
-              w.postMessage({ 
-                type: 'CONNECT', 
-                payload: {
-                  apiId: 35691342, 
-                  apiHash: '84d8f1a2c0e9c4c09cff23316db186ec',
-                  token: token
-                }
-              });
-              return w;
-            };
-            
-            workerPoolRef.current = BOT_POOL.map((token, i) => createWorker(token, i));
-            
-            // Allow 500ms for immediate synchronous readiness (MTProto usually caches session internally)
-            await new Promise(r => setTimeout(r, 500));
-          }
           
           if (isNativeStream) {
-            const blob = await downloadService.streamDownloadFromTelegram(ref as any, workerPoolRef.current, fileNode.name, fileNode.size, (progress, speedText) => {
+            const blob = await downloadService.streamDownloadFromTelegram({ ...(ref as any), nodeId: fileNode.id, size: fileNode.size }, [], fileNode.name, fileNode.size, (progress, speedText) => {
               const pct = Math.min(100, Math.max(0, progress * 100)); // TASK 3: overflow guard
               const displayStatus = speedText ? `Downloading (core node) • ${speedText}` : `Downloading (core node)`;
               setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: displayStatus, progress: pct } : t));
@@ -1106,7 +996,7 @@ export default function App() {
             }, fileNode.telegramChannelId);
             blobUrl = URL.createObjectURL(blob);
           } else {
-            const blob = await downloadService.downloadFromTelegram(ref as any, workerPoolRef.current, (progress, speedText) => {
+            const blob = await downloadService.downloadFromTelegram({ ...(ref as any), nodeId: fileNode.id, size: fileNode.size }, [], (progress, speedText) => {
               const pct = Math.min(100, Math.max(0, progress * 100)); // TASK 3: overflow guard
               const displayStatus = speedText ? `Downloading (core node) • ${speedText}` : `Downloading (core node)`;
               setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: displayStatus, progress: pct } : t));
@@ -1303,7 +1193,7 @@ export default function App() {
   }
 
   if (sharedNodeId) {
-    return <AnonymousShareView sharedNodeId={sharedNodeId} />;
+    return (<React.Suspense fallback={null}><AnonymousShareView sharedNodeId={sharedNodeId} /></React.Suspense>);
   }
 
   if (!isUserAuthenticated) {

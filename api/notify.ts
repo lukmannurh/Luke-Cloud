@@ -1,70 +1,43 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
-
 /**
- * ═══════════════════════════════════════════════════════════════════════════
- * AetherVault — Secure Serverless Bot Proxy
- * Path: api/notify.ts (Vercel Serverless Function)
- *
- * Transforms raw GramJS channel IDs (e.g. -4405764561) into the -100
- * supergroup prefix format required by the Telegram Bot HTTP API
- * (e.g. -1004405764561) before every dispatch call.
- * ═══════════════════════════════════════════════════════════════════════════
+ * POST /api/notify — authenticated admin notification via Telegram bot.
+ * Requires a valid Supabase JWT; chatId is restricted to known storage
+ * channels (or the configured admin chat) so this cannot be used as an
+ * open relay. Message length is capped and HTML parse mode is off.
  */
+import { applyCors, json, requireUser, rateLimited, botTokens, KNOWN_CHANNELS, formatBotChatId, readJson } from './_lib.js';
 
-/**
- * Sanitize GramJS raw channel IDs for Telegram Bot API compatibility.
- * The Bot API requires supergroup/channel IDs to carry the -100 prefix.
- */
-const formatBotChatId = (id: string): string => {
-  if (id.startsWith('-') && !id.startsWith('-100')) {
-    return `-100${id.slice(1)}`;
-  }
-  return id;
-};
+export default async function handler(req: any, res: any) {
+  if (applyCors(req, res)) return;
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method Not Allowed' });
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // Only accept POST requests
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
+  const user = await requireUser(req);
+  if (!user) return json(res, 401, { error: 'Unauthorized' });
+  if (rateLimited(`notify:${user.id}`, 30, 60 * 60 * 1000)) {
+    return json(res, 429, { error: 'Too many notifications' });
   }
 
-  const botToken = process.env.VERCEL_TELEGRAM_BOT_TOKEN;
-  if (!botToken) {
-    console.error('[notify] VERCEL_TELEGRAM_BOT_TOKEN is not set on the server');
-    return res.status(500).json({ error: 'Bot service not configured' });
+  const { chatId, message } = await readJson(req);
+  if (!chatId || !message || typeof message !== 'string') {
+    return json(res, 400, { error: 'Missing required fields: chatId, message' });
+  }
+  const target = formatBotChatId(String(chatId));
+  const adminChat = process.env.TELEGRAM_ADMIN_CHAT_ID || '';
+  if (!KNOWN_CHANNELS.has(target) && target !== adminChat) {
+    return json(res, 403, { error: 'Chat not allowed' });
   }
 
-  const { chatId, message } = req.body as { chatId?: string; message?: string };
+  const tokens = botTokens();
+  if (!tokens.length) return json(res, 500, { error: 'Bot service not configured' });
 
-  if (!chatId || !message) {
-    return res.status(400).json({ error: 'Missing required fields: chatId, message' });
-  }
-
-  const sanitizedChatId = formatBotChatId(chatId);
-
-  try {
-    const tgRes = await fetch(
-      `https://api.telegram.org/bot${botToken}/sendMessage`,
-      {
+  for (const token of tokens) {
+    try {
+      const tg = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: sanitizedChatId,
-          text: message,
-          parse_mode: 'HTML'
-        })
-      }
-    );
-
-    if (!tgRes.ok) {
-      const errBody = await tgRes.text();
-      console.error('[notify] Telegram API error:', errBody);
-      return res.status(502).json({ error: 'Telegram API rejected the request', detail: errBody });
-    }
-
-    return res.status(200).json({ ok: true });
-  } catch (err: any) {
-    console.error('[notify] Proxy fetch failed:', err.message);
-    return res.status(500).json({ error: 'Internal proxy error' });
+        body: JSON.stringify({ chat_id: target, text: message.slice(0, 1000) }),
+      });
+      if (tg.ok) return json(res, 200, { ok: true });
+    } catch { /* try next token */ }
   }
+  return json(res, 502, { error: 'Telegram API rejected the request' });
 }

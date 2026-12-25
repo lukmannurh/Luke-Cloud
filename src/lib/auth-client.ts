@@ -78,14 +78,8 @@ export const authClient = {
       
       let desiredUsername = mappedUser.username || mappedUser.email?.split('@')[0] || `user_${Date.now()}`;
       
-      const { data: conflictUser } = await supabase
-        .from('user')
-        .select('id')
-        .eq('username', desiredUsername)
-        .neq('id', mappedUser.id)
-        .maybeSingle();
-        
-      if (conflictUser) {
+      const { data: available } = await supabase.rpc('username_available', { p_username: desiredUsername, p_exclude_id: mappedUser.id });
+      if (available === false) {
         desiredUsername = `${desiredUsername}_${Math.random().toString(36).slice(-6)}`;
       }
 

@@ -57,13 +57,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
       if (isSignUp) {
         const normalizedUsername = username.toLowerCase();
         
-        const { data: existingUser } = await supabase
-          .from('user')
-          .select('username')
-          .eq('username', normalizedUsername)
-          .maybeSingle();
-          
-        if (existingUser) {
+        const { data: available } = await supabase.rpc('username_available', { p_username: normalizedUsername });
+        if (available === false) {
           setError('This username is already taken. Please choose another.');
           setLoading(false);
           return;
@@ -167,13 +162,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
     try {
       const normalizedUsername = guestCredentials.username.toLowerCase();
       
-      const { data: existingUser } = await supabase
-        .from('user')
-        .select('username')
-        .eq('username', normalizedUsername)
-        .maybeSingle();
-        
-      if (existingUser) {
+      const { data: available } = await supabase.rpc('username_available', { p_username: normalizedUsername });
+        if (available === false) {
         setError('This guest username is already taken. Please try generating again.');
         setIsGuestLoading(false);
         return;
@@ -479,7 +469,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
         </div>
 
         <p className="mt-6 text-center text-[11px] text-zinc-600">
-          End-to-end encrypted · Unlimited private storage
+          Private cloud storage · Files stored on Telegram servers
         </p>
       </div>
       </div>

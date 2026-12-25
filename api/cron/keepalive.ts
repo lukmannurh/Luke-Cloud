@@ -62,7 +62,7 @@ export default async function handler(req: any, res: any) {
   const duration = Date.now() - startTime;
 
   const wibTime = new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' });
-  let text = '';
+  let text: string;
 
   if (success) {
     text = `🟢 [LukmanCloud] Supabase Keep-Alive Cron Success\n------------------------------------------------\n📅 Timestamp: ${wibTime} WIB\n⚡ Response Time: ${duration}ms\n📊 Database Status: ACTIVE\n🤖 Worker Status: OK`;

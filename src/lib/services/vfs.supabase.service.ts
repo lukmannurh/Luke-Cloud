@@ -71,7 +71,7 @@ class VFSService {
               userNameToReturn = session.user.user_metadata?.full_name || session.user.user_metadata?.name;
               break;
             }
-          } catch (e) {}
+          } catch { /* ignore */ }
           await new Promise(r => setTimeout(r, 200));
           retries++;
         }
@@ -88,7 +88,7 @@ class VFSService {
               userEmailToReturn = guestUser.email;
               userNameToReturn = guestUser.name;
             }
-          } catch (e) {}
+          } catch { /* ignore */ }
         }
       }
 

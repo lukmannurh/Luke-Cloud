@@ -67,7 +67,7 @@ async function clearManifest(sha256: string): Promise<void> {
       req.onsuccess = () => resolve();
       req.onerror = () => resolve();
     });
-  } catch (e) {}
+  } catch { /* ignore */ }
 }
 
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3';
@@ -192,155 +192,63 @@ export class UploadService {
    * @param worker    - The initialized Telegram Web Worker
    * @param onProgress - Optional 0-1 progress callback
    */
+  /** Chunked upload through the authenticated server API (3.5MB chunks).
+   *  Returns a v2 TelegramRef; bot tokens never reach the browser. */
   public async uploadToTelegram(
-    file: File, 
-    _channelId: string, 
-    workers: Worker[],
+    file: File,
+    _channelId?: string,
+    _workers?: Worker[],
     onProgress?: (progress: number, speedText?: string) => void
   ): Promise<TelegramRef> {
-    
-    // Auto-resolve destination channel from Extension Matrix
-    const channelId = resolveChannelId(file.name);
+    const { supabase } = await import('./supabaseClient');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error('Login required to upload');
 
-    if (!workers || workers.length === 0) {
-      throw new Error("No Telegram workers available. Ensure VITE_TELEGRAM_BOT_TOKEN_P is configured.");
-    }
+    const CHUNK_SIZE = Math.floor(3.5 * 1024 * 1024);
+    const totalParts = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const chunks: TelegramChunk[] = [];
+    const started = Date.now();
+    let channelId = '';
 
-    if (!channelId) {
-      console.warn("Storage Node not initialized. Falling back to metadata-only storage natively inside Supabase.");
-      if (onProgress) onProgress(1.0);
-      return {
-        provider: 'telegram',
-        channelId: 'metadata-fallback',
-        originalFilename: file.name,
-        sha256Hash: null,
-        totalParts: 0,
-        chunks: []
-      };
-    }
-
-    // 1. Compute whole-file SHA-256 (pre-chunking) safely
-    // Bypass for files > 500MB to prevent main-thread ArrayBuffer crashes
-    let sha256Hex: string | null = null;
-    if (file.size <= 500 * 1024 * 1024) {
-      const buffer = await file.arrayBuffer(); 
-      const sha256Buffer = await crypto.subtle.digest('SHA-256', buffer);
-      sha256Hex = Array.from(new Uint8Array(sha256Buffer))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-    } else {
-      console.warn(`[UploadService] File exceeds 500MB threshold (${(file.size / 1024 / 1024).toFixed(2)} MB). Bypassing main-thread SHA-256 to prevent memory exhaustion.`);
-    }
-
-    // 2. Setup Chunks — 1.5 GB safely under Telegram's 2 GB limit
-    const CHUNK_SIZE = 1.5 * 1024 * 1024 * 1024;
-    const totalParts = Math.ceil(file.size / CHUNK_SIZE) || 1;
-    let chunks: TelegramChunk[] = [];
-
-    // Check IndexedDB for existing manifest if we have a hash
-    if (sha256Hex) {
-      const existingChunks = await getManifest(sha256Hex);
-      if (existingChunks && existingChunks.length > 0) {
-        console.info(`[UploadService] Found resumable manifest for ${file.name} with ${existingChunks.length} completed chunks.`);
-        chunks = [...existingChunks];
-      }
-    }
-
-    if (onProgress) onProgress(0, '');
-
-    let loadedBytes = chunks.reduce((acc, c) => acc + c.chunkSize, 0);
-    let lastTime = Date.now();
-    let lastLoaded = 0;
-
-    // 3. Upload Chunks Sequentially
-    let currentWorkerIndex = 0;
     for (let i = 0; i < totalParts; i++) {
-      // Skip if already in manifest
-      if (chunks.some(c => c.partIndex === i)) {
-        continue;
-      }
-
-      const activeWorker = workers[currentWorkerIndex];
-      currentWorkerIndex = (currentWorkerIndex + 1) % workers.length;
-      
       const start = i * CHUNK_SIZE;
-      const end = Math.min(start + CHUNK_SIZE, file.size);
-      const chunkBlob = file.slice(start, end, file.type);
-      const chunkFile = new File([chunkBlob], `${file.name}.part${i}`);
-
-      const requestId = crypto.randomUUID();
-      
-      const messageId = await new Promise<number>((resolve, reject) => {
-        const handler = (event: MessageEvent) => {
-          const msg = event.data;
-          if (msg.requestId !== requestId) return;
-
-          if (msg.type === 'UPLOAD_PROGRESS') {
-            const currentLoaded = loadedBytes + (msg.progress * chunkBlob.size);
-            const overallProgress = Math.min(1.0, currentLoaded / file.size);
-            
-            // Calculate Speed
-            const now = Date.now();
-            const deltaT = (now - lastTime) / 1000;
-            let speedText = '';
-            if (deltaT >= 0.5) {
-              const speed = (currentLoaded - lastLoaded) / deltaT / (1024 * 1024);
-              speedText = `${speed.toFixed(1)} MB/s`;
-              lastTime = now;
-              lastLoaded = currentLoaded;
-            }
-
-            if (onProgress) onProgress(overallProgress, speedText);
-          } else if (msg.type === 'UPLOAD_COMPLETE') {
-            activeWorker.removeEventListener('message', handler);
-            loadedBytes += chunkBlob.size;
-            resolve(msg.messageId);
-          } else if (msg.type === 'UPLOAD_ERROR') {
-            activeWorker.removeEventListener('message', handler);
-            console.warn(`[UploadService] Telegram process failed: ${msg.error}. Falling back to metadata-only storage.`);
-            resolve(0);
-          }
-        };
-
-        activeWorker.addEventListener('message', handler);
-        activeWorker.postMessage({
-          type: 'UPLOAD_FILE',
-          file: chunkFile,
-          channelId,
-          requestId
-        });
+      const blob = file.slice(start, Math.min(start + CHUNK_SIZE, file.size));
+      const res = await fetch('/api/storage/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'X-File-Name': encodeURIComponent(file.name),
+          'X-Part-Index': String(i),
+          'Content-Type': 'application/octet-stream',
+        },
+        body: blob,
       });
-
-      const chunkData = {
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+      channelId = data.channelId;
+      chunks.push({
         partIndex: i,
-        messageId: messageId,
-        chunkSize: chunkBlob.size
-      };
-      
-      chunks.push(chunkData);
-      
-      // Save chunk progress to IndexedDB manifest
-      if (sha256Hex && messageId !== 0) {
-        await saveManifestChunk(sha256Hex, chunkData);
+        messageId: data.messageId,
+        fileId: data.fileId,
+        channelId: data.channelId,
+        chunkSize: data.chunkSize,
+      } as TelegramChunk);
+      if (onProgress) {
+        const done = Math.min(file.size, start + blob.size);
+        const secs = Math.max(0.1, (Date.now() - started) / 1000);
+        onProgress(file.size ? done / file.size : 1, `${(done / secs / 1048576).toFixed(1)} MB/s`);
       }
     }
 
-    if (onProgress) onProgress(1.0);
-
-    // Clear manifest once entirely finished
-    if (sha256Hex && chunks.length === totalParts) {
-      await clearManifest(sha256Hex);
-    }
-
-    // 4. Return the TelegramRef structure enforcing INV-01 and INV-02
     return {
+      version: 2,
       provider: 'telegram',
-      channelId: channelId, // Return the actual routed channel
+      channelId,
       originalFilename: file.name,
-      sha256Hash: sha256Hex,
+      sha256Hash: null,
       totalParts,
-      chunks
-    };
+      chunks,
+    } as TelegramRef;
   }
 }
 

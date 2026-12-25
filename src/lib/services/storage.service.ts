@@ -3,9 +3,8 @@
  * AetherVault — Serverless Cryptographic storage Service
  * Path: src/lib/services/storage.service.ts
  *
- * Rewritten to bypass local passphrases. It derives a stable master key
- * seamlessly using the static VITE_APP_TOTP_SECRET. This allows the VFS
- * system to encrypt and decrypt registry metadata without prompting the user.
+ * Local credential records are encrypted with a per-device key kept in
+ * IndexedDB (non-extractable). No shared secret is shipped to the browser.
  * ═══════════════════════════════════════════════════════════════════════════
  */
 
@@ -35,37 +34,36 @@ export function getDB(): Promise<IDBDatabase> {
 }
 
 /**
- * Derives a consistent AES-256-GCM key from the environment secret seamlessly.
+ * Per-device AES-256-GCM key, generated once and kept in IndexedDB as a
+ * non-extractable CryptoKey. This only protects local credential records
+ * at rest on this device; it is NOT end-to-end encryption and no secret
+ * is shipped in the bundle.
  */
+const KEY_RECORD = '__device_key__';
 async function getMasterKey(): Promise<CryptoKey> {
   if (masterCryptoKey) return masterCryptoKey;
-
-  const secret = import.meta.env.VITE_APP_TOTP_SECRET || 'aethervault_fallback_secret_777';
-  const encoder = new TextEncoder();
-  
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    'PBKDF2',
-    false,
-    ['deriveBits', 'deriveKey']
-  );
-
-  const salt = encoder.encode('aethervault_static_registry_salt_v3');
-  
-  masterCryptoKey = await crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100_000,
-      hash: 'SHA-256'
-    },
-    keyMaterial,
+  const db = await getDB();
+  const existing = await new Promise<any>((resolve, reject) => {
+    const tx = db.transaction(STORE_CREDS, 'readonly');
+    const req = tx.objectStore(STORE_CREDS).get(KEY_RECORD);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  if (existing?.cryptoKey) {
+    masterCryptoKey = existing.cryptoKey as CryptoKey;
+    return masterCryptoKey;
+  }
+  masterCryptoKey = await crypto.subtle.generateKey(
     { name: 'AES-GCM', length: 256 },
-    true,
-    ['encrypt', 'decrypt']
+    false,
+    ['encrypt', 'decrypt'],
   );
-
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CREDS, 'readwrite');
+    const req = tx.objectStore(STORE_CREDS).put({ credentialKey: KEY_RECORD, cryptoKey: masterCryptoKey });
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
   return masterCryptoKey;
 }
 
