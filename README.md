@@ -49,3 +49,26 @@ npm run build
 Deploy: Vercel project `lukman-cloud`. Server env vars required:
 `TELEGRAM_BOT_TOKEN*`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`,
 `CRON_SECRET`, plus `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.
+
+## Rotating Telegram bot tokens
+
+Old bot tokens were exposed in the browser bundle before 2026-12-25 and
+must be treated as compromised forever.
+
+1. In BotFather, revoke each old bot token (`/revoke`) and create new
+   tokens. Make sure each bot is still an admin of the five storage
+   groups (Cloud Docs, Cloud Images, Cloud Videos, Cloud Compressed
+   File, Cloud Storage 101).
+2. In the Vercel dashboard: project **luke-cloud** → Settings →
+   Environment Variables. Add the new tokens as server-only variables
+   (Production + Preview), exactly these names:
+   `TELEGRAM_BOT_TOKEN_P`, `TELEGRAM_BOT_TOKEN_W1` … `TELEGRAM_BOT_TOKEN_W5`.
+   Never use a `VITE_` prefix for tokens — that embeds them in the
+   public browser bundle.
+3. Delete the old `VITE_TELEGRAM_BOT_TOKEN*` variables.
+4. Redeploy (Deployments → ⋯ → Redeploy) so functions pick up new env.
+5. Test one small upload and download in the app.
+
+Signup is invite-only: `SIGNUP_INVITE_CODE` (server env) is checked by
+the Supabase before-user-created hook (`/api/signup-hook`). Change the
+code in Vercel env + redeploy to rotate it.
