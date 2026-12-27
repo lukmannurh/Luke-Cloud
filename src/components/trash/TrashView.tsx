@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, lazy, Suspense } from 'react';
 import { Trash2, Folder, File, RotateCcw, Loader2, Eye } from 'lucide-react';
 import type { VFSNode } from '../../types';
 import { vfsService, TRASH_RETENTION_DAYS } from '../../lib/services/vfs.service';
 import { usePreferences } from '../../lib/preferences';
-import { FilePreview } from '../preview/FilePreview';
+const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ default: m.FilePreview })));
 import { downloadService } from '../../lib/services/download.service';
 import { effectiveSize } from '../../lib/crypto';
 
@@ -149,6 +149,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {previewNode && (
+        <Suspense fallback={null}>
         <FilePreview
           node={previewNode}
           siblings={items}
@@ -167,6 +168,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
             }
           }}
         />
+        </Suspense>
       )}
       {confirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">

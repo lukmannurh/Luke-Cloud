@@ -228,8 +228,11 @@ export function rotatedBots(seed: number): Array<{ token: string; index: number 
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Max total file size accepted by the app (chunked at 3.5MB). */
-export const MAX_FILE_BYTES = 500 * 1024 * 1024;
+/** Max total file size accepted by the app: 1.8 GiB plaintext,
+ *  chunked at 3.5 MB (527 chunks). The server cap adds the AES-GCM
+ *  tag overhead (600 chunks x 16 B) so an encrypted max-size file
+ *  is not rejected for its tags. */
+export const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024) + 9600;
 
 export function telegramApiCreds(): { apiId: number; apiHash: string } {
   return {

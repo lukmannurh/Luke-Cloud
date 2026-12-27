@@ -161,3 +161,30 @@ export function effectiveSize(node: any): number {
   const enc = encryptionOf(node);
   return enc ? enc.originalSize : Number(node?.size || 0);
 }
+
+/** Re-open an encryption session from stored metadata (upload resume):
+ *  unwraps the same file key with the passphrase, so remaining chunks
+ *  encrypt identically to the original session. Throws
+ *  WRONG_PASSPHRASE when the passphrase does not match. */
+export async function resumeEncryption(
+  passphrase: string, meta: EncryptionMeta,
+): Promise<EncryptionSession> {
+  const kek = await deriveKek(passphrase, unb64(meta.salt), meta.iterations);
+  let fileKey: CryptoKey;
+  try {
+    fileKey = await crypto.subtle.unwrapKey(
+      'raw', unb64(meta.wrappedKey) as BufferSource, kek,
+      { name: 'AES-GCM', iv: unb64(meta.wrapIv) as BufferSource },
+      { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+    );
+  } catch {
+    throw new Error('WRONG_PASSPHRASE');
+  }
+  const ivPrefix = unb64(meta.ivPrefix);
+  return {
+    meta,
+    encryptChunk: (index, plain) => crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: chunkIv(ivPrefix, index) as BufferSource }, fileKey, plain,
+    ),
+  };
+}

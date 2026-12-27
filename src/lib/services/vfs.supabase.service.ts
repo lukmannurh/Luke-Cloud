@@ -12,6 +12,10 @@ import { tOutside } from '../preferences';
 
 export const TRASH_RETENTION_DAYS = 30;
 
+const NODE_COLUMNS =
+  'id,name,path,parent_id,size,is_folder,telegram_channel_id,raw_ref,' +
+  'user_id,is_shared,is_deleted,deleted_at,mime_type,trash_batch';
+
 export function sanitizeParentId(pid?: string | null): string | null {
   if (!pid || pid === 'root' || pid === 'null' || pid === 'undefined' || pid.trim() === '') {
     return null;
@@ -19,8 +23,10 @@ export function sanitizeParentId(pid?: string | null): string | null {
   return pid;
 }
 
+const ensuredUsers = new Set<string>();
+
 export async function ensureUserExistsInDB(userId: string, email?: string, name?: string) {
-  if (!userId) return;
+  if (!userId || ensuredUsers.has(userId)) return;
   try {
     const { data: existingUser } = await supabase.from('user').select('id').eq('id', userId).maybeSingle();
     if (!existingUser) {
@@ -34,6 +40,10 @@ export async function ensureUserExistsInDB(userId: string, email?: string, name?
         updatedAt: new Date().toISOString(),
       }, { onConflict: 'id' });
     }
+    // Once per session is enough; this used to run (a SELECT, plus
+    // an auth round-trip in getUserId) on every directory load and
+    // every file operation.
+    ensuredUsers.add(userId);
   } catch (err) {
     console.warn('[VFS] ensureUserExistsInDB:', err);
   }
@@ -47,17 +57,23 @@ class VFSService {
       await ensureUserExistsInDB(overrideUserId);
       return overrideUserId;
     }
+    // Local session first (no network): the id only scopes queries,
+    // row-level security in Postgres is the actual enforcement.
+    // getUser() (a network validation) is the fallback.
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user?.id) {
+      await ensureUserExistsInDB(
+        session.user.id, session.user.email,
+        session.user.user_metadata?.full_name || session.user.user_metadata?.name,
+      );
+      return session.user.id;
+    }
     const { data: { user } } = await supabase.auth.getUser();
     if (user?.id) {
       await ensureUserExistsInDB(
         user.id, user.email, user.user_metadata?.full_name || user.user_metadata?.name,
       );
       return user.id;
-    }
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user?.id) {
-      await ensureUserExistsInDB(session.user.id, session.user.email);
-      return session.user.id;
     }
     throw new Error(tOutside('unauthorizedVfs'));
   }
@@ -100,7 +116,7 @@ class VFSService {
   private async fetchNodes(userId: string, deleted: boolean): Promise<VFSNode[]> {
     const rows: any[] = [];
     for (let from = 0; ; from += 1000) {
-      let query = supabase.from('vfs_nodes').select('*').eq('user_id', userId);
+      let query = supabase.from('vfs_nodes').select(NODE_COLUMNS).eq('user_id', userId);
       query = deleted
         ? query.eq('is_deleted', true)
         : query.or('is_deleted.eq.false,is_deleted.is.null');
@@ -110,22 +126,32 @@ class VFSService {
       if (!page.data || page.data.length < 1000) break;
     }
     const nodes = rows.map((row) => this.mapRowToNode(row));
+    // Single-pass tree build + folder sizes (was O(n^2): a filter
+    // per folder plus a recursive size walk per folder).
     const byId = new Map(nodes.map((n) => [n.id, n]));
     for (const node of nodes) {
-      if (node.type === 'folder') {
-        node.children = nodes.filter((child) => child.parentId === node.id).map((child) => child.id);
+      if (node.parentId && node.parentId !== 'root') {
+        byId.get(node.parentId)?.children?.push(node.id);
       }
     }
-    const folderSize = (nodeId: string, seen = new Set<string>()): number => {
-      if (seen.has(nodeId)) return 0;
-      seen.add(nodeId);
-      const node = byId.get(nodeId);
-      if (!node) return 0;
-      if (node.type === 'file') return Number(node.size) || 0;
-      return (node.children || []).reduce((sum, childId) => sum + folderSize(childId, seen), 0);
+    const sizeOf = new Map<string, number>();
+    const visiting = new Set<string>();
+    const computeSize = (node: VFSNode): number => {
+      const cached = sizeOf.get(node.id);
+      if (cached !== undefined) return cached;
+      if (visiting.has(node.id)) return 0; // corrupt cycle guard
+      visiting.add(node.id);
+      let total = node.type === 'file' ? Number(node.size) || 0 : 0;
+      for (const childId of node.children || []) {
+        const child = byId.get(childId);
+        if (child) total += computeSize(child);
+      }
+      visiting.delete(node.id);
+      sizeOf.set(node.id, total);
+      return total;
     };
     for (const node of nodes) {
-      if (node.type === 'folder') node.size = folderSize(node.id);
+      if (node.type === 'folder') node.size = computeSize(node);
     }
     return nodes;
   }
@@ -144,7 +170,7 @@ class VFSService {
   async getDirectoryContents(parentId: string | null, overrideUserId?: string): Promise<VFSNode[]> {
     const userId = await this.getUserId(overrideUserId);
     let query = supabase
-      .from('vfs_nodes').select('*')
+      .from('vfs_nodes').select(NODE_COLUMNS)
       .eq('user_id', userId)
       .or('is_deleted.eq.false,is_deleted.is.null');
     const pid = sanitizeParentId(parentId);
@@ -164,7 +190,7 @@ class VFSService {
     }
     const userId = await this.getUserId();
     const { data, error } = await supabase
-      .from('vfs_nodes').select('*')
+      .from('vfs_nodes').select(NODE_COLUMNS)
       .eq('user_id', userId).eq('id', id)
       .maybeSingle();
     if (error) throw error;
@@ -174,7 +200,7 @@ class VFSService {
   async getAllFolders(overrideUserId?: string): Promise<VFSNode[]> {
     const userId = await this.getUserId(overrideUserId);
     const { data, error } = await supabase
-      .from('vfs_nodes').select('*')
+      .from('vfs_nodes').select(NODE_COLUMNS)
       .eq('user_id', userId).eq('is_folder', true)
       .or('is_deleted.eq.false,is_deleted.is.null');
     if (error) throw error;
@@ -193,7 +219,7 @@ class VFSService {
 
     const creation = (async () => {
       let existingQuery = supabase
-        .from('vfs_nodes').select('*')
+        .from('vfs_nodes').select(NODE_COLUMNS)
         .eq('user_id', userId).eq('name', name).eq('is_folder', true)
         .or('is_deleted.eq.false,is_deleted.is.null');
       existingQuery = pid === null ? existingQuery.is('parent_id', null) : existingQuery.eq('parent_id', pid);
@@ -234,15 +260,18 @@ class VFSService {
       extension = fileNode.name.substring(lastDot);
       base = fileNode.name.substring(0, lastDot);
     }
+    // One query for sibling names (was one query per candidate name).
+    let siblingQuery = supabase
+      .from('vfs_nodes').select('name')
+      .eq('user_id', userId).eq('is_folder', false)
+      .or('is_deleted.eq.false,is_deleted.is.null');
+    siblingQuery = pid === null
+      ? siblingQuery.is('parent_id', null)
+      : siblingQuery.eq('parent_id', pid);
+    const { data: siblings } = await siblingQuery;
+    const taken = new Set((siblings || []).map((r: any) => r.name));
     let checkName = fileNode.name;
-    for (let counter = 1; ; counter++) {
-      let query = supabase
-        .from('vfs_nodes').select('id')
-        .eq('user_id', userId).eq('name', checkName).eq('is_folder', false)
-        .or('is_deleted.eq.false,is_deleted.is.null');
-      query = pid === null ? query.is('parent_id', null) : query.eq('parent_id', pid);
-      const { data: existing } = await query.maybeSingle();
-      if (!existing) break;
+    for (let counter = 1; taken.has(checkName); counter++) {
       checkName = `${base} (${counter})${extension}`;
     }
     fileNode.name = checkName;
@@ -282,14 +311,25 @@ class VFSService {
   }
 
   private collectSubtree(nodes: VFSNode[], rootId: string): VFSNode[] {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const childrenOf = new Map<string, VFSNode[]>();
+    for (const node of nodes) {
+      const pid = node.parentId || 'root';
+      const list = childrenOf.get(pid);
+      if (list) list.push(node); else childrenOf.set(pid, [node]);
+    }
     const collected: VFSNode[] = [];
-    const visit = (id: string) => {
-      const node = nodes.find((n) => n.id === id);
-      if (!node || collected.some((n) => n.id === id)) return;
+    const seen = new Set<string>();
+    const stack = [rootId];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      const node = byId.get(id);
+      if (!node) continue;
+      seen.add(id);
       collected.push(node);
-      for (const child of nodes.filter((n) => n.parentId === id)) visit(child.id);
-    };
-    visit(rootId);
+      for (const child of childrenOf.get(id) || []) stack.push(child.id);
+    }
     return collected;
   }
 
@@ -329,16 +369,28 @@ class VFSService {
     const active = await this.fetchNodes(userId, false);
     const activeIds = new Set(active.map((n) => n.id));
 
+    // Bulk restore (was one UPDATE per node); only orphans, whose
+    // path changes individually, are updated one by one.
+    const orphans: VFSNode[] = [];
+    const normalIds: string[] = [];
     for (const node of batchNodes) {
       const parentId = node.parentId && node.parentId !== 'root' ? node.parentId : null;
       const orphan = parentId !== null && !batchIds.has(parentId) && !activeIds.has(parentId);
+      if (orphan) orphans.push(node); else normalIds.push(node.id);
+    }
+    if (normalIds.length) {
+      const { error } = await supabase
+        .from('vfs_nodes')
+        .update({ is_deleted: false, deleted_at: null, trash_batch: null })
+        .eq('user_id', userId).in('id', normalIds);
+      if (error) throw error;
+    }
+    for (const node of orphans) {
       const { error } = await supabase
         .from('vfs_nodes')
         .update({
-          is_deleted: false,
-          deleted_at: null,
-          trash_batch: null,
-          ...(orphan ? { parent_id: null, path: `/${node.name}` } : {}),
+          is_deleted: false, deleted_at: null, trash_batch: null,
+          parent_id: null, path: `/${node.name}`,
         })
         .eq('user_id', userId).eq('id', node.id);
       if (error) throw error;
@@ -368,16 +420,26 @@ class VFSService {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) throw new Error(tOutside('unauthorizedVfs'));
 
-    for (const node of subtree.filter((n) => n.type === 'file')) {
-      const res = await fetch('/api/storage/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ nodeId: node.id }),
-      });
-      if (!res.ok) {
-        throw new Error(tOutside('permanentDeleteFailed', { status: res.status }));
+    const fileNodes = subtree.filter((n) => n.type === 'file');
+    let cursor = 0;
+    let deleteFailure: Error | null = null;
+    const deleteWorker = async () => {
+      while (!deleteFailure && cursor < fileNodes.length) {
+        const node = fileNodes[cursor];
+        cursor += 1;
+        const res = await fetch('/api/storage/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({ nodeId: node.id }),
+        });
+        if (!res.ok) {
+          deleteFailure = new Error(tOutside('permanentDeleteFailed', { status: res.status }));
+        }
       }
-    }
+    };
+    await Promise.all(Array.from(
+      { length: Math.min(3, Math.max(1, fileNodes.length)) }, deleteWorker));
+    if (deleteFailure) throw deleteFailure;
     const remaining = subtree.filter((n) => n.type === 'folder').map((n) => n.id);
     if (remaining.length) {
       const { error } = await supabase

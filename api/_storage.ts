@@ -53,22 +53,27 @@ export async function resolveNode(
   if (hasAuth) {
     const user = await requireUser(req);
     if (!user) return { ok: false, status: 401, error: 'Unauthorized' };
-    const { data: active, error } = await supabaseAsCaller(req)
-      .rpc('is_active_user', { p_uid: user.id });
-    if (error || active !== true) {
+    // Activation, node row, and chunk registry in parallel (was
+    // three sequential Supabase round-trips per download segment).
+    // Results are only used after every check passes; the registry
+    // RPC itself is pinned to auth.uid() + active account.
+    const supabase = supabaseAsCaller(req);
+    const [activeRes, nodeRes, regRes] = await Promise.all([
+      supabase.rpc('is_active_user', { p_uid: user.id }),
+      supabase
+        .from('vfs_nodes')
+        .select('id,user_id,name,size,is_folder,is_deleted,telegram_channel_id,raw_ref,mime_type')
+        .eq('id', nodeId).maybeSingle(),
+      supabase.rpc('storage_chunks_for_node', { p_node_id: nodeId }),
+    ]);
+    if (activeRes.error || activeRes.data !== true) {
       return { ok: false, status: 403, error: 'Account pending activation' };
     }
-    const supabase = supabaseAsCaller(req);
-    const { data: node, error: nodeErr } = await supabase
-      .from('vfs_nodes')
-      .select('id,user_id,name,size,is_folder,is_deleted,telegram_channel_id,raw_ref,mime_type')
-      .eq('id', nodeId).maybeSingle();
-    if (nodeErr) return { ok: false, status: 500, error: 'Lookup failed' };
+    if (nodeRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+    const node = nodeRes.data;
     if (node && node.user_id === user.id) {
-      const { data: reg, error: regErr } = await supabase
-        .rpc('storage_chunks_for_node', { p_node_id: nodeId });
-      if (regErr) return { ok: false, status: 500, error: 'Lookup failed' };
-      return { ok: true, node: node as NodeRow, registry: (reg || []) as RegistryChunk[], scope: 'owner' };
+      if (regRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+      return { ok: true, node: node as NodeRow, registry: (regRes.data || []) as RegistryChunk[], scope: 'owner' };
     }
     // Not the owner: fall through to share-token access if presented.
   }
@@ -77,17 +82,19 @@ export async function resolveNode(
     const proof = hookProof();
     if (!proof) return { ok: false, status: 500, error: 'Storage not configured' };
     const anon = supabaseAnon();
-    const { data: rows, error } = await anon.rpc('shared_node_for_download', {
-      p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
-    });
-    if (error) return { ok: false, status: 500, error: 'Lookup failed' };
-    const node = Array.isArray(rows) ? rows[0] : null;
+    const [nodeRes, regRes] = await Promise.all([
+      anon.rpc('shared_node_for_download', {
+        p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
+      }),
+      anon.rpc('storage_chunks_for_share', {
+        p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
+      }),
+    ]);
+    if (nodeRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+    const node = Array.isArray(nodeRes.data) ? nodeRes.data[0] : null;
     if (!node) return { ok: false, status: 404, error: 'File not found or link expired' };
-    const { data: reg, error: regErr } = await anon.rpc('storage_chunks_for_share', {
-      p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
-    });
-    if (regErr) return { ok: false, status: 500, error: 'Lookup failed' };
-    return { ok: true, node: node as NodeRow, registry: (reg || []) as RegistryChunk[], scope: 'share', shareHash };
+    if (regRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+    return { ok: true, node: node as NodeRow, registry: (regRes.data || []) as RegistryChunk[], scope: 'share', shareHash };
   }
   return { ok: false, status: 404, error: 'File not found' };
 }
@@ -100,28 +107,28 @@ export async function resolveNodeForStreamToken(
   if (!proof) return { ok: false, status: 500, error: 'Storage not configured' };
   const anon = supabaseAnon();
   if (shareHash) {
-    const { data: rows, error } = await anon.rpc('shared_node_for_download', {
-      p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
-    });
-    if (error) return { ok: false, status: 500, error: 'Lookup failed' };
-    const node = Array.isArray(rows) ? rows[0] : null;
+    const [nodeRes, regRes] = await Promise.all([
+      anon.rpc('shared_node_for_download', {
+        p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
+      }),
+      anon.rpc('storage_chunks_for_share', {
+        p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
+      }),
+    ]);
+    if (nodeRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+    const node = Array.isArray(nodeRes.data) ? nodeRes.data[0] : null;
     if (!node) return { ok: false, status: 404, error: 'File not found or link expired' };
-    const { data: reg } = await anon.rpc('storage_chunks_for_share', {
-      p_token_hash: shareHash, p_node_id: nodeId, p_proof: proof,
-    });
-    return { ok: true, node, registry: (reg || []) as RegistryChunk[], scope: 'share', shareHash };
+    return { ok: true, node, registry: (regRes.data || []) as RegistryChunk[], scope: 'share', shareHash };
   }
   if (!ownerId) return { ok: false, status: 401, error: 'Unauthorized' };
-  const { data: rows, error } = await anon.rpc('node_for_stream', {
-    p_node_id: nodeId, p_user_id: ownerId, p_proof: proof,
-  });
-  if (error) return { ok: false, status: 500, error: 'Lookup failed' };
-  const node = Array.isArray(rows) ? rows[0] : null;
+  const [nodeRes, regRes] = await Promise.all([
+    anon.rpc('node_for_stream', { p_node_id: nodeId, p_user_id: ownerId, p_proof: proof }),
+    anon.rpc('storage_chunks_for_purge', { p_node_id: nodeId, p_proof: proof }),
+  ]);
+  if (nodeRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+  const node = Array.isArray(nodeRes.data) ? nodeRes.data[0] : null;
   if (!node) return { ok: false, status: 404, error: 'File not found' };
-  const { data: reg } = await anon.rpc('storage_chunks_for_purge', {
-    p_node_id: nodeId, p_proof: proof,
-  });
-  return { ok: true, node, registry: (reg || []) as RegistryChunk[], scope: 'owner' };
+  return { ok: true, node, registry: (regRes.data || []) as RegistryChunk[], scope: 'owner' };
 }
 
 /**
@@ -162,27 +169,44 @@ export function authorizedChunks(
   return { chunks };
 }
 
+// Telegram file_path values stay valid for at least an hour and are
+// bot-specific. Caching (bot, fileId) -> file_path in-instance for
+// 30 minutes removes one Telegram round-trip from repeat segment
+// reads of the same chunk (preview seeking, segment overlap). The
+// chunk was already authorized before this is called; the path is
+// useless without the bot token, which never leaves the server.
+const filePathCache = new Map<string, { path: string; expiresAt: number }>();
+
 async function botApiFileBytes(fileId: string, start: number, length: number): Promise<Buffer> {
   let lastError = '';
   const seed = [...fileId].reduce((a, c) => a + c.charCodeAt(0), start);
   for (const { token, index } of poolOrder(seed)) {
     botAcquire(index);
     try {
-      const meta = await fetch(
-        `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
-      );
-      const data: any = await meta.json().catch(() => null);
-      if (!meta.ok || !data?.ok || !data.result?.file_path) {
-        lastError = data?.description || `HTTP ${meta.status}`;
-        botFailure(index, meta.status, Number(data?.parameters?.retry_after || 0));
-        continue;
+      const cacheKey = `${index}:${fileId}`;
+      const cached = filePathCache.get(cacheKey);
+      let filePath = cached && cached.expiresAt > Date.now() ? cached.path : '';
+      if (!filePath) {
+        const meta = await fetch(
+          `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+        );
+        const data: any = await meta.json().catch(() => null);
+        if (!meta.ok || !data?.ok || !data.result?.file_path) {
+          lastError = data?.description || `HTTP ${meta.status}`;
+          botFailure(index, meta.status, Number(data?.parameters?.retry_after || 0));
+          continue;
+        }
+        filePath = data.result.file_path;
+        if (filePathCache.size > 512) filePathCache.clear();
+        filePathCache.set(cacheKey, { path: filePath, expiresAt: Date.now() + 30 * 60 * 1000 });
       }
       const fileRes = await fetch(
-        `https://api.telegram.org/file/bot${token}/${data.result.file_path}`,
+        `https://api.telegram.org/file/bot${token}/${filePath}`,
         { headers: { Range: `bytes=${start}-${start + length - 1}` } },
       );
       if (!fileRes.ok && fileRes.status !== 206) {
         lastError = `file HTTP ${fileRes.status}`;
+        filePathCache.delete(cacheKey);
         botFailure(index, fileRes.status);
         continue;
       }
@@ -333,29 +357,35 @@ async function legacyBytes(
 export async function fetchNodeRange(
   node: NodeRow, chunks: Chunk[], offset: number, length: number,
 ): Promise<Buffer> {
-  const out: Buffer[] = [];
+  // A 4 MB segment spans at most two 3.5 MB chunks; fetch the parts
+  // in parallel instead of sequentially.
+  const jobs: Array<{ chunk: Chunk; within: number; take: number }> = [];
   let cursor = 0;
   let remaining = length;
   for (const chunk of chunks) {
     const chunkEnd = cursor + chunk.chunkSize;
     if (remaining <= 0) break;
-    if (offset >= chunkEnd) { cursor = chunkEnd; continue; }
-    const within = Math.max(0, offset - cursor);
-    const take = Math.min(chunk.chunkSize - within, remaining);
-    if (take > 0) {
-      const bytes = chunk.fileId
-        ? await botApiFileBytes(chunk.fileId, within, take)
-        : await legacyBytes(
-            chunk.channelId || node.telegram_channel_id || '',
-            Number(chunk.messageId), within, take,
-          );
-      if (bytes.length !== take) throw new Error('Short read from storage');
-      out.push(bytes);
-      remaining -= bytes.length;
+    if (offset < chunkEnd) {
+      const within = Math.max(0, offset - cursor);
+      const take = Math.min(chunk.chunkSize - within, remaining);
+      if (take > 0) {
+        jobs.push({ chunk, within, take });
+        remaining -= take;
+      }
     }
     cursor = chunkEnd;
   }
-  const buf = Buffer.concat(out);
+  const parts = await Promise.all(jobs.map(async ({ chunk, within, take }) => {
+    const bytes = chunk.fileId
+      ? await botApiFileBytes(chunk.fileId, within, take)
+      : await legacyBytes(
+          chunk.channelId || node.telegram_channel_id || '',
+          Number(chunk.messageId), within, take,
+        );
+    if (bytes.length !== take) throw new Error('Short read from storage');
+    return bytes;
+  }));
+  const buf = Buffer.concat(parts);
   if (buf.length !== length) throw new Error('Short read from storage');
   return buf;
 }
@@ -368,27 +398,40 @@ export async function deleteNodeChunks(
   node: NodeRow, chunks: Chunk[], stillUsed: Set<string>,
 ): Promise<{ deleted: number; failed: number; skippedShared: number }> {
   let deleted = 0; let failed = 0; let skippedShared = 0;
-  for (const chunk of chunks) {
-    if (!chunk.messageId) continue;
+  // Bounded parallelism across the bot pool: deleting a 1.8 GB file
+  // is 527 message deletes, which sequentially would outlive the
+  // function timeout.
+  const queue = chunks.filter((chunk) => {
+    if (!chunk.messageId) return false;
     const channelId = formatBotChatId(chunk.channelId || node.telegram_channel_id || '');
     if (stillUsed.has(`${chunk.channelId}:${chunk.messageId}`) ||
         stillUsed.has(`${channelId}:${chunk.messageId}`)) {
       skippedShared += 1;
-      continue;
+      return false;
     }
-    let ok = false;
-    for (const { token, index } of poolOrder(chunk.partIndex)) {
-      botAcquire(index);
-      try {
-        ok = await deleteTelegramMessage(token, channelId, chunk.messageId);
-        if (ok) { botSuccess(index); break; }
-        botFailure(index);
-      } finally {
-        botRelease(index);
+    return true;
+  });
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const chunk = queue[cursor];
+      cursor += 1;
+      const channelId = formatBotChatId(chunk.channelId || node.telegram_channel_id || '');
+      let ok = false;
+      for (const { token, index } of poolOrder(chunk.partIndex + Number(chunk.messageId || 0))) {
+        botAcquire(index);
+        try {
+          ok = await deleteTelegramMessage(token, channelId, chunk.messageId!);
+          if (ok) { botSuccess(index); break; }
+          botFailure(index);
+        } finally {
+          botRelease(index);
+        }
       }
+      if (ok) deleted += 1; else failed += 1;
     }
-    if (ok) deleted += 1; else failed += 1;
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, Math.max(1, queue.length)) }, worker));
   return { deleted, failed, skippedShared };
 }
 

@@ -1,13 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { VFSNode } from '../../types';
 import { Card } from '../ui/Card';
 import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, MoreVertical } from 'lucide-react';
-import { DirectoryPickerModal } from './DirectoryPickerModal';
+
 import { supabase } from '../../lib/services/supabaseClient';
 import { Skeleton } from '../ui/Skeleton';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { usePreferences } from '../../lib/preferences';
-import { FilePreview } from '../preview/FilePreview';
+const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ default: m.FilePreview })));
+const DirectoryPickerModal = lazy(() => import('./DirectoryPickerModal').then(m => ({ default: m.DirectoryPickerModal })));
 import { effectiveSize, encryptionOf } from '../../lib/crypto';
 import { Lock } from 'lucide-react';
 
@@ -73,6 +74,17 @@ export function FileExplorer({
   const [renameInput, setRenameInput] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [pickerModalNode, setPickerModalNode] = useState<{ node: VFSNode, type: 'copy' | 'move' } | null>(null);
+  // Incremental rendering: a folder with thousands of files used to
+  // mount every card (and a Radix menu) at once. Render in pages of
+  // 120; the button below reveals the next page.
+  const PAGE_SIZE = 120;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [pageKey, setPageKey] = useState('');
+  const currentPageKey = `${nodes.length}:${nodes[0]?.id || ''}:${isGridView}`;
+  if (pageKey !== currentPageKey) {
+    setPageKey(currentPageKey);
+    setVisibleCount(PAGE_SIZE);
+  }
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
@@ -152,8 +164,11 @@ export function FileExplorer({
     );
   }
 
-  const folders = nodes.filter(e => e.type === 'folder');
-  const files = nodes.filter(e => e.type === 'file');
+  const allFolders = nodes.filter(e => e.type === 'folder');
+  const allFiles = nodes.filter(e => e.type === 'file');
+  const folders = allFolders.slice(0, visibleCount);
+  const files = allFiles.slice(0, Math.max(0, visibleCount - folders.length));
+  const hasMore = folders.length + files.length < nodes.length;
 
 
 
@@ -414,14 +429,27 @@ export function FileExplorer({
         </div>
       )}
 
+      {hasMore && (
+        <div className="flex justify-center pt-2">
+          <button
+            onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
+            className="px-5 py-2.5 min-h-[44px] rounded-full bg-surface-2 border border-border-subtle/60 text-sm font-medium text-zinc-200 hover:bg-surface-hover transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {t('showMore')} ({folders.length + files.length}/{nodes.length})
+          </button>
+        </div>
+      )}
+
       {previewNode && (
+        <Suspense fallback={null}>
         <FilePreview
           node={previewNode}
-          siblings={files}
+          siblings={allFiles}
           onClose={() => setPreviewNode(null)}
           onNavigate={(n) => setPreviewNode(n)}
           onDownload={(n) => setDownloadConfirmNode(n)}
         />
+        </Suspense>
       )}
 
       {/* Download Confirmation Interceptor */}
@@ -577,6 +605,8 @@ export function FileExplorer({
       )}
 
       {/* Directory Picker Modal */}
+      {pickerModalNode && (
+      <Suspense fallback={null}>
       <DirectoryPickerModal 
         isOpen={pickerModalNode !== null}
         onClose={() => setPickerModalNode(null)}
@@ -591,6 +621,8 @@ export function FileExplorer({
           }
         }}
       />
+      </Suspense>
+      )}
     </>
   );
 }

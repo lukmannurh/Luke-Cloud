@@ -27,6 +27,8 @@ export interface TelegramRef {
   modifiedAt?: string;
   messageId?: number;
   encryption?: import('../lib/crypto').EncryptionMeta;
+  /** Node id the chunks were registered under (resume-safe). */
+  nodeId?: string;
 }
 
 export interface VFSNode {

@@ -14,6 +14,8 @@ import { tOutside } from '../preferences';
 import { openDecryption, encryptionOf, type DecryptionSession } from '../crypto';
 
 export const SEGMENT_BYTES = 4 * 1024 * 1024;
+/** Segments fetched in parallel; writes stay in file order. */
+export const DOWNLOAD_CONCURRENCY = 3;
 export const PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface TelegramChunkInfo {
@@ -111,6 +113,32 @@ export class DownloadService {
     let offset = 0;
     let knownTotal = totalSize || 0;
     const started = Date.now();
+    if (knownTotal > SEGMENT_BYTES) {
+      const offsets: number[] = [];
+      for (let o = 0; o < knownTotal; o += SEGMENT_BYTES) offsets.push(o);
+      const buffers: ArrayBuffer[] = new Array(offsets.length);
+      let cursor = 0;
+      let done = 0;
+      const worker = async () => {
+        while (cursor < offsets.length) {
+          const k = cursor;
+          cursor += 1;
+          const length = Math.min(SEGMENT_BYTES, knownTotal - offsets[k]);
+          const { buffer } = await this.fetchSegment(nodeId, offsets[k], length, headers, shareToken);
+          if (buffer.byteLength !== length) throw new Error(tOutside('downloadSegmentFailed', { status: 0 }));
+          buffers[k] = buffer;
+          done += buffer.byteLength;
+          if (onProgress) {
+            const secs = Math.max(0.1, (Date.now() - started) / 1000);
+            onProgress(Math.min(1, done / knownTotal), `${(done / secs / 1048576).toFixed(1)} MB/s`);
+          }
+        }
+      };
+      await Promise.all(Array.from(
+        { length: Math.min(DOWNLOAD_CONCURRENCY, offsets.length) }, worker));
+      onProgress?.(1, 'Done');
+      return new Blob(buffers, mimeType ? { type: mimeType } : undefined);
+    }
     while (knownTotal === 0 || offset < knownTotal) {
       const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers, shareToken);
       if (reported > 0) knownTotal = reported;
@@ -165,6 +193,33 @@ export class DownloadService {
     };
 
     const streamSegments = async (write: (chunk: Uint8Array) => Promise<void>) => {
+      if (knownTotal > SEGMENT_BYTES) {
+        // Prefetch window: up to DOWNLOAD_CONCURRENCY segments in
+        // flight, written strictly in order (memory ~12 MB).
+        const offsets: number[] = [];
+        for (let o = 0; o < knownTotal; o += SEGMENT_BYTES) offsets.push(o);
+        const pending = new Map<number, Promise<ArrayBuffer>>();
+        const launch = (k: number) => {
+          if (k >= offsets.length || pending.has(k)) return;
+          const length = Math.min(SEGMENT_BYTES, knownTotal - offsets[k]);
+          pending.set(k, this.fetchSegment(nodeId, offsets[k], length, headers, shareToken)
+            .then(({ buffer }) => {
+              if (buffer.byteLength !== length) {
+                throw new Error(tOutside('downloadSegmentFailed', { status: 0 }));
+              }
+              return buffer;
+            }));
+        };
+        for (let k = 0; k < offsets.length; k++) {
+          for (let w = 0; w < DOWNLOAD_CONCURRENCY; w++) launch(k + w);
+          const buffer = await pending.get(k)!;
+          pending.delete(k);
+          await write(new Uint8Array(buffer));
+          offset += buffer.byteLength;
+          report();
+        }
+        return;
+      }
       while (knownTotal === 0 || offset < knownTotal) {
         const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers, shareToken);
         if (reported > 0) knownTotal = reported;
@@ -246,13 +301,22 @@ export class DownloadService {
     if (!meta) throw new Error('Not encrypted');
     const session = await openDecryption(passphrase, meta);
     const headers = await this.authHeaders();
-    const parts: BlobPart[] = [];
-    for (let i = 0; i < session.chunkCount; i++) {
-      const range = session.cipherRange(i);
-      const { buffer } = await this.fetchSegment(node.id, range.offset, range.length, headers, shareToken);
-      parts.push(await session.decryptChunk(i, buffer));
-      onProgress?.((i + 1) / Math.max(1, session.chunkCount));
-    }
+    const parts: BlobPart[] = new Array(session.chunkCount);
+    let cursor = 0;
+    let done = 0;
+    const worker = async () => {
+      while (cursor < session.chunkCount) {
+        const i = cursor;
+        cursor += 1;
+        const range = session.cipherRange(i);
+        const { buffer } = await this.fetchSegment(node.id, range.offset, range.length, headers, shareToken);
+        parts[i] = await session.decryptChunk(i, buffer);
+        done += 1;
+        onProgress?.(done / Math.max(1, session.chunkCount));
+      }
+    };
+    await Promise.all(Array.from(
+      { length: Math.min(DOWNLOAD_CONCURRENCY, Math.max(1, session.chunkCount)) }, worker));
     return new Blob(parts, { type: meta.originalMime || node.mimeType || 'application/octet-stream' });
   }
 
@@ -265,10 +329,18 @@ export class DownloadService {
     const session: DecryptionSession = await openDecryption(passphrase, meta);
     const headers = await this.authHeaders();
     const writePlain = async (write: (chunk: Uint8Array) => Promise<void>) => {
-      for (let i = 0; i < session.chunkCount; i++) {
+      const pending = new Map<number, Promise<ArrayBuffer>>();
+      const launch = (i: number) => {
+        if (i >= session.chunkCount || pending.has(i)) return;
         const range = session.cipherRange(i);
-        const { buffer } = await this.fetchSegment(node.id, range.offset, range.length, headers, shareToken);
-        await write(new Uint8Array(await session.decryptChunk(i, buffer)));
+        pending.set(i, this.fetchSegment(node.id, range.offset, range.length, headers, shareToken)
+          .then(({ buffer }) => session.decryptChunk(i, buffer)));
+      };
+      for (let i = 0; i < session.chunkCount; i++) {
+        for (let w = 0; w < DOWNLOAD_CONCURRENCY; w++) launch(i + w);
+        const plain = await pending.get(i)!;
+        pending.delete(i);
+        await write(new Uint8Array(plain));
         onProgress?.((i + 1) / Math.max(1, session.chunkCount));
       }
     };

@@ -10,6 +10,8 @@
 import {
   applyCors, json, requireActiveUser, isPending, rateLimited, tooMany, supabaseAsCaller, readJson, type RegistryChunk,
 } from '../_lib.js';
+
+export const config = { maxDuration: 60 };
 import { authorizedChunks, deleteNodeChunks, type NodeRow } from '../_storage.js';
 
 export default async function handler(req: any, res: any) {

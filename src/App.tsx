@@ -13,11 +13,11 @@ import { supabase } from './lib/services/supabaseClient';
 import { Button } from './components/ui/Button';
 import { Breadcrumbs, BreadcrumbItem } from './components/dashboard/Breadcrumbs';
 import type { TransferTask } from './components/dashboard/StorageNodes';
-import { InstallPrompt } from './components/InstallPrompt';
+
 import { usePreferences } from './lib/preferences';
 import type { VFSNode, TelegramRef } from './types';
 import { calculateTotalStorage } from './lib/file-categories';
-import { ActivationScreen } from './components/auth/ActivationScreen';
+
 import { encryptionOf, cipherSizeFor } from './lib/crypto';
 import { Lock } from 'lucide-react';
 
@@ -29,6 +29,8 @@ const ProfileView = lazy(() => import('./components/profile/ProfileView').then(m
 const TrashView = lazy(() => import('./components/trash/TrashView').then(m => ({ default: m.TrashView })));
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 const AdminView = lazy(() => import('./components/admin/AdminView').then(m => ({ default: m.AdminView })));
+const ActivationScreen = lazy(() => import('./components/auth/ActivationScreen').then(m => ({ default: m.ActivationScreen })));
+const InstallPrompt = lazy(() => import('./components/InstallPrompt').then(m => ({ default: m.InstallPrompt })));
 
 type View = 'dashboard' | 'vfs' | 'nodes' | 'profile' | 'trash' | 'admin';
 
@@ -634,20 +636,25 @@ export default function App() {
   const [allFlattenedNodes, setAllFlattenedNodes] = useState<VFSNode[]>([]);
 
 
-  // Load VFS Directory
-  const loadDirectory = async (folderId: string) => {
+  // Load VFS Directory. The full registry is fetched once and
+  // cached; folder/view navigation filters it locally (no query,
+  // no spinner). Mutations and the refresh button pass force=true.
+  const registryCacheRef = useRef<{ userId: string; nodes: VFSNode[] } | null>(null);
+  const loadDirectory = async (folderId: string, force = false) => {
+    const cached = registryCacheRef.current;
+    if (!force && cached && cached.userId === activeUser?.id) {
+      setVfsNodes(cached.nodes.filter(n => n.parentId === folderId));
+      return;
+    }
     setLoadingFolder(true);
     try {
       if (activeUser?.id) {
         await ensureUserExistsInDB(activeUser.id, activeUser.email, activeUser.name);
       }
-      // Crawl the entire global VFS registry for the dashboard metrics
       const globalRegistry = await vfsService.loadRegistry(undefined, activeUser?.id);
+      registryCacheRef.current = { userId: activeUser?.id || '', nodes: globalRegistry };
       setAllFlattenedNodes(globalRegistry);
-      
-      // Filter for the specific VFS viewport
-      const nodes = globalRegistry.filter(n => n.parentId === folderId);
-      setVfsNodes(nodes);
+      setVfsNodes(globalRegistry.filter(n => n.parentId === folderId));
     } catch (err) {
       console.error('[App] Load directory error:', err);
     } finally {
@@ -659,7 +666,15 @@ export default function App() {
     if (appState === 'unlocked') {
       loadDirectory(currentFolderId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appState, currentFolderId, currentView]);
+
+  // Keep the navigation cache in step with optimistic updates.
+  useEffect(() => {
+    if (activeUser?.id && allFlattenedNodes.length) {
+      registryCacheRef.current = { userId: activeUser.id, nodes: allFlattenedNodes };
+    }
+  }, [allFlattenedNodes, activeUser?.id]);
 
 
   // Search Logic
@@ -669,7 +684,7 @@ export default function App() {
       return;
     }
     const query = searchQuery.toLowerCase();
-    const results = allFlattenedNodes.filter(node => node.name.toLowerCase().includes(query));
+    const results = allFlattenedNodes.filter(node => node.name.toLowerCase().includes(query)).slice(0, 50);
     setSearchResults(results);
   }, [searchQuery, allFlattenedNodes]);
 
@@ -724,21 +739,28 @@ export default function App() {
 
   const doUploadFiles = async (files: File[], passphrase?: string) => {
 
+    // Folder-path cache seeded from the loaded registry: uploading
+    // a folder tree used to re-query every folder for every path
+    // segment of every file.
+    const folderCache = new Map<string, string>();
+    for (const n of allFlattenedNodes) {
+      if (n.type === 'folder') folderCache.set(`${n.parentId}|${n.name}`, n.id);
+    }
     const ensurePathExists = async (pathStr: string, rootFolderId: string): Promise<string> => {
       if (!pathStr || pathStr === '') return rootFolderId;
       const parts = pathStr.split('/');
-      // The last part is the filename, we only want directories
-      parts.pop(); 
+      parts.pop();
       if (parts.length === 0) return rootFolderId;
-
       let currentId = rootFolderId;
       for (const part of parts) {
-        const folders = await vfsService.getAllFolders();
-        let existing = folders.find(f => f.parentId === currentId && f.name === part);
-        if (!existing) {
-          existing = await vfsService.createFolder(part, currentId);
+        const cacheKey = `${currentId}|${part}`;
+        let folderId = folderCache.get(cacheKey);
+        if (!folderId) {
+          const created = await vfsService.createFolder(part, currentId);
+          folderId = created.id;
+          folderCache.set(cacheKey, folderId);
         }
-        currentId = existing.id;
+        currentId = folderId;
       }
       return currentId;
     };
@@ -790,7 +812,7 @@ export default function App() {
         const targetParentId = await ensurePathExists(file.webkitRelativePath, currentFolderId);
 
         const newFileNode = await vfsService.addFile({
-          id: newNodeId,
+          id: (tgRef as TelegramRef).nodeId || newNodeId,
           name: file.name,
           type: 'file',
           path: '',
@@ -810,8 +832,6 @@ export default function App() {
           setAllFlattenedNodes(prev => [...prev.filter(n => n.id !== newFileNode.id), newFileNode]);
         }
 
-        // Force-refresh VFS registry so new files appear instantly in UI
-        await loadDirectory(currentFolderId);
 
         setActiveTransfers(prev => prev.map(transfer =>
           transfer.id === txId ? { ...transfer, status: t('complete'), progress: 100 } : transfer
@@ -850,6 +870,9 @@ export default function App() {
       uploadWorkers.push(processNext());
     }
     await Promise.all(uploadWorkers);
+    // One registry refresh for the whole batch (was one full
+    // registry fetch per uploaded file).
+    await loadDirectory(currentFolderId, true);
   };
 
   const resolveMimeType = (filename: string, existingMime?: string): string => {
@@ -927,10 +950,12 @@ export default function App() {
 
   if (isUserAuthenticated && accountStatus === 'pending') {
     return (
-      <ActivationScreen
-        email={activeUser?.email}
-        onActivated={() => window.location.assign('/files')}
-      />
+      <Suspense fallback={null}>
+        <ActivationScreen
+          email={activeUser?.email}
+          onActivated={() => window.location.assign('/files')}
+        />
+      </Suspense>
     );
   }
 
@@ -940,7 +965,7 @@ export default function App() {
   
   return (
     <div className="flex flex-col min-h-dvh bg-base font-sans">
-      <InstallPrompt />
+      <Suspense fallback={null}><InstallPrompt /></Suspense>
 
       {/* Mobile Header Topbar */}
       <div className="md:hidden flex items-center h-14 bg-base border-b border-border-subtle/40 px-4 shrink-0">
@@ -1246,7 +1271,7 @@ export default function App() {
                           </div>
                           
                           <button 
-                            onClick={() => loadDirectory(currentFolderId)}
+                            onClick={() => loadDirectory(currentFolderId, true)}
                             className="p-1.5 ml-2 bg-base/60 border border-border-subtle/40 text-zinc-400 rounded-lg shadow-sm hover:bg-surface-3/40 hover:text-zinc-300 transition-colors"
                             title={t('refresh')} aria-label={t('refresh')}
                           >
@@ -1277,7 +1302,7 @@ export default function App() {
                   onMoveNode={async (node, targetFolderId) => {
                     try {
                       await vfsService.moveNode(node.id, targetFolderId || 'root');
-                      loadDirectory(currentFolderId);
+                      loadDirectory(currentFolderId, true);
                     } catch (e: any) {
                       setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
@@ -1286,7 +1311,7 @@ export default function App() {
                   onCopyNode={async (node, targetFolderId) => {
                     try {
                       await vfsService.copyNode(node.id, targetFolderId || 'root');
-                      loadDirectory(currentFolderId);
+                      loadDirectory(currentFolderId, true);
                     } catch (e: any) {
                       setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
@@ -1296,17 +1321,17 @@ export default function App() {
                     try {
                       setVfsNodes(prev => prev.map(n => n.id === node.id ? { ...n, name: newName } : n));
                       await vfsService.renameNode(node.id, newName);
-                      await loadDirectory(currentFolderId);
+                      await loadDirectory(currentFolderId, true);
                     } catch (e: any) {
                       setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
-                      loadDirectory(currentFolderId);
+                      loadDirectory(currentFolderId, true);
                     }
                   }}
                   onMoveToFolder={async (nodeId, targetFolderId) => {
                      try {
                        await vfsService.moveNode(nodeId, targetFolderId);
-                       loadDirectory(currentFolderId);
+                       loadDirectory(currentFolderId, true);
                      } catch(e: any) {
                        setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
                        setTimeout(() => setToastMessage(null), 4000);
@@ -1336,7 +1361,7 @@ export default function App() {
           )}
           {currentView === 'trash' && (
             <Suspense fallback={null}>
-              <TrashView onChanged={() => loadDirectory(currentFolderId)} />
+              <TrashView onChanged={() => loadDirectory(currentFolderId, true)} />
             </Suspense>
           )}
           {currentView === 'admin' && isAdmin && (
@@ -1441,7 +1466,7 @@ export default function App() {
           ['trash', Trash2, t('trash')],
           ['profile', User, t('profile')],
           ...(isAdmin ? [['admin', ShieldCheck, 'Admin']] as const : []),
-        ] as const).map(([view, Icon, label]) => (
+        ] as ReadonlyArray<readonly [View, typeof LayoutDashboard, string]>).map(([view, Icon, label]) => (
           <button
             key={view}
             type="button"
@@ -1491,7 +1516,7 @@ export default function App() {
                         setVfsNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                         setAllFlattenedNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                       }
-                      await loadDirectory(currentFolderId);
+                      await loadDirectory(currentFolderId, true);
                       setNewFolderModalOpen(false);
                       setNewFolderName('');
                     } catch (err: any) {
@@ -1523,7 +1548,7 @@ export default function App() {
                         setVfsNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                         setAllFlattenedNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                       }
-                      await loadDirectory(currentFolderId);
+                      await loadDirectory(currentFolderId, true);
                       setNewFolderModalOpen(false);
                       setNewFolderName('');
                     } catch (err: any) {
@@ -1565,7 +1590,7 @@ export default function App() {
                   setDeleteModalNode(null);
                   try {
                     const { batch } = await vfsService.deleteNode(node.id);
-                    await loadDirectory(currentFolderId);
+                    await loadDirectory(currentFolderId, true);
                     setToastMessage({
                       title: t('movedToTrash', { name: node.name }),
                       message: t('trashHint'),
@@ -1574,7 +1599,7 @@ export default function App() {
                       onAction: async () => {
                         try {
                           await vfsService.restoreBatch(batch);
-                          await loadDirectory(currentFolderId);
+                          await loadDirectory(currentFolderId, true);
                         } catch (err: any) {
                           setToastMessage({ title: t('restoreFailed'), message: err.message, type: 'error' });
                         }

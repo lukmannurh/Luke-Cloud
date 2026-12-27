@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, lazy, Suspense } from 'react';
 import { supabase } from '../../lib/services/supabaseClient';
 import { downloadService } from '../../lib/services/download.service';
 import type { VFSNode } from '../../types';
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
-import { FilePreview } from '../preview/FilePreview';
+const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ default: m.FilePreview })));
 import { effectiveSize } from '../../lib/crypto';
 
 function mapNode(data: any): VFSNode {
@@ -206,6 +206,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
       </div>
 
       {previewNode && (
+        <Suspense fallback={null}>
         <FilePreview
           node={previewNode}
           siblings={children.length ? children : [previewNode]}
@@ -214,6 +215,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
           onNavigate={(n) => setPreviewNode(n)}
           onDownload={(n) => doDownload(n)}
         />
+        </Suspense>
       )}
 
       {passphraseFor && (

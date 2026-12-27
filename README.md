@@ -10,10 +10,16 @@ Live: https://luke-cloud.vercel.app
 ## Features
 
 - Upload, download, rename, move, copy, and delete files and folders
-- Up to **500 MB per file**, uploaded in 3.5 MB chunks with progress
-  and automatic per-chunk retry; 0-byte files are supported
+- Up to **1.8 GB per file**, uploaded in 3.5 MB chunks (3 chunks in
+  parallel) with progress, automatic per-chunk retry, and resume:
+  re-selecting the same file after a failure or reload continues
+  from the chunks already stored instead of starting over.
+  0-byte files are supported. Files over 1.8 GB are rejected before
+  the upload starts. Note the practical cost: at 1 MB/s a 1.8 GB
+  upload takes about 30 minutes, and the tab must stay open
 - Large downloads stream to disk where the browser supports it
-  (File System Access or a service-worker stream), in 4 MB segments
+  (File System Access or a service-worker stream), fetched in
+  parallel 4 MB segments and written in order
 - Drive-style preview for images, video, audio, PDF, and text
   files, with zoom, seeking, and page navigation where relevant
 - Trash with 30-day restore

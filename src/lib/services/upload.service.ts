@@ -1,16 +1,85 @@
 /**
  * Upload service. Files are split into 3.5 MB chunks and sent to
  * POST /api/storage/upload, which stores each chunk as a Telegram
- * document through the bot pool. Maximum 500 MB per file.
- * A 0-byte file uploads no chunks and is stored as an empty node.
+ * document through the bot pool. Maximum 1.8 GB per file
+ * (527 chunks). A 0-byte file uploads no chunks and is stored as
+ * an empty node.
+ *
+ * Throughput: up to 3 chunk requests run in parallel across ALL
+ * files being uploaded (a shared semaphore), so one large file
+ * uses the bot pool while several files together never exceed
+ * 3 concurrent chunk uploads. Each chunk retries with backoff.
+ *
+ * Resume: completed chunk references are kept in localStorage,
+ * keyed by file fingerprint (name + size + lastModified +
+ * encryption flag). Re-selecting the same file after a failure,
+ * reload, or closed tab reuses the same node id and skips chunks
+ * already stored; only the missing chunks are sent. The session
+ * expires after 7 days. For encrypted files the (wrapped-key)
+ * encryption metadata is stored too, so the same passphrase
+ * resumes the same ciphertext; the passphrase itself is never
+ * stored. Chunks of a session that is never resumed stay in
+ * Telegram storage unreferenced, as with any failed upload.
  */
 import type { TelegramChunk, TelegramRef } from '../../types';
 import { supabase } from './supabaseClient';
 import { formatSize, currentLanguage, tOutside } from '../preferences';
-import { createEncryption, cipherSizeFor, ENC_CHUNK_PLAIN } from '../crypto';
+import { createEncryption, resumeEncryption, cipherSizeFor, ENC_CHUNK_PLAIN, type EncryptionMeta } from '../crypto';
 
-export const MAX_FILE_BYTES = 500 * 1024 * 1024;
+export const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024);
 export const CHUNK_BYTES = Math.floor(3.5 * 1024 * 1024);
+export const UPLOAD_CONCURRENCY = 3;
+
+const RESUME_PREFIX = 'luke-cloud-upload-resume:';
+const RESUME_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface ResumeSession {
+  nodeId: string;
+  totalParts: number;
+  chunks: Record<string, TelegramChunk>;
+  encryption: EncryptionMeta | null;
+  updatedAt: number;
+}
+
+function resumeKey(file: File, encrypted: boolean): string {
+  return RESUME_PREFIX + [file.name, file.size, file.lastModified, encrypted ? 'enc' : 'plain'].join('|');
+}
+
+function loadResume(key: string, totalParts: number): ResumeSession | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const session = JSON.parse(raw) as ResumeSession;
+    if (!session.nodeId || session.totalParts !== totalParts ||
+        Date.now() - session.updatedAt > RESUME_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+function saveResume(key: string, session: ResumeSession) {
+  try {
+    session.updatedAt = Date.now();
+    localStorage.setItem(key, JSON.stringify(session));
+  } catch { /* storage full/unavailable: resume is best effort */ }
+}
+
+/** Shared chunk-upload semaphore (see header). */
+let inFlight = 0;
+const waiters: Array<() => void> = [];
+async function acquireSlot(): Promise<void> {
+  if (inFlight < UPLOAD_CONCURRENCY) { inFlight += 1; return; }
+  await new Promise<void>((resolve) => waiters.push(resolve));
+  inFlight += 1;
+}
+function releaseSlot() {
+  inFlight -= 1;
+  waiters.shift()?.();
+}
 
 export class UploadService {
   public async uploadToTelegram(
@@ -36,17 +105,55 @@ export class UploadService {
     }
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) throw new Error(tOutside('loginRequiredUpload'));
+    const token = session.access_token;
+
+    const plainChunk = passphrase ? ENC_CHUNK_PLAIN : CHUNK_BYTES;
+    const totalParts = Math.ceil(file.size / plainChunk);
+    const key = resumeKey(file, !!passphrase);
+    const resumed = loadResume(key, totalParts);
+    const effectiveNodeId = resumed?.nodeId || nodeId;
 
     const encryption = passphrase
-      ? await createEncryption(passphrase, file.size, file.type || 'application/octet-stream')
+      ? (resumed?.encryption
+          ? await resumeEncryption(passphrase, resumed.encryption)
+          : await createEncryption(passphrase, file.size, file.type || 'application/octet-stream'))
       : null;
-    const plainChunk = encryption ? ENC_CHUNK_PLAIN : CHUNK_BYTES;
-    const totalParts = Math.ceil(file.size / plainChunk);
-    const chunks: TelegramChunk[] = [];
-    const started = Date.now();
-    let channelId = '';
 
-    for (let i = 0; i < totalParts; i++) {
+    const resume: ResumeSession = resumed || {
+      nodeId: effectiveNodeId || crypto.randomUUID(),
+      totalParts,
+      chunks: {},
+      encryption: encryption?.meta || null,
+      updatedAt: Date.now(),
+    };
+    if (encryption && !resume.encryption) resume.encryption = encryption.meta;
+    saveResume(key, resume);
+
+    const chunks: TelegramChunk[] = new Array(totalParts);
+    let doneBytes = 0;
+    for (const [index, chunk] of Object.entries(resume.chunks)) {
+      const i = Number(index);
+      if (i >= 0 && i < totalParts && chunk?.messageId) {
+        chunks[i] = chunk;
+        doneBytes += Math.min(plainChunk, file.size - i * plainChunk);
+      }
+    }
+    const started = Date.now();
+    const report = () => {
+      if (!onProgress) return;
+      const secs = Math.max(0.1, (Date.now() - started) / 1000);
+      onProgress(Math.min(1, doneBytes / file.size),
+        `${(doneBytes / secs / 1048576).toFixed(1)} MB/s`);
+    };
+    if (doneBytes > 0) report();
+
+    const missing = chunks
+      .map((chunk, i) => (chunk ? -1 : i))
+      .filter((i) => i >= 0);
+    let cursor = 0;
+    let failure: Error | null = null;
+
+    const uploadChunk = async (i: number): Promise<void> => {
       const start = i * plainChunk;
       const plainSlice = file.slice(start, Math.min(start + plainChunk, file.size));
       const blob: Blob = encryption
@@ -54,37 +161,50 @@ export class UploadService {
         : plainSlice;
       let data: any = null;
       let lastError = '';
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 4 && !failure; attempt++) {
+        let retryAfterMs = 0;
         try {
-          const res = await fetch('/api/storage/upload', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-              'X-File-Name': encodeURIComponent(file.name),
-              'X-Part-Index': String(i),
-              'X-File-Type': file.type || '',
-              'X-File-Size': String(encryption ? cipherSizeFor(file.size) : file.size),
-              ...(nodeId ? { 'X-Node-Id': nodeId } : {}),
-              'Content-Type': 'application/octet-stream',
-            },
-            body: blob,
-          });
-          data = await res.json().catch(() => ({} as any));
-          if (res.ok) break;
-          lastError = data.error || `HTTP ${res.status}`;
-          data = null;
-          if (res.status < 500 && res.status !== 429) break;
+          await acquireSlot();
+          try {
+            const res = await fetch('/api/storage/upload', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'X-File-Name': encodeURIComponent(file.name),
+                'X-Part-Index': String(i),
+                'X-File-Type': file.type || '',
+                'X-File-Size': String(encryption ? cipherSizeFor(file.size) : file.size),
+                ...(resume.nodeId ? { 'X-Node-Id': resume.nodeId } : {}),
+                'Content-Type': 'application/octet-stream',
+              },
+              body: blob,
+            });
+            data = await res.json().catch(() => ({} as any));
+            if (res.ok) break;
+            lastError = data.error || `HTTP ${res.status}`;
+            data = null;
+            if (res.status === 429) {
+              retryAfterMs = Math.min(30, Math.max(1,
+                Number(res.headers.get('Retry-After') || 2))) * 1000;
+            } else if (res.status < 500) {
+              break;
+            }
+          } finally {
+            releaseSlot();
+          }
         } catch (err: any) {
           lastError = err?.message || 'network error';
           data = null;
         }
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1) ** 2));
+        if (attempt < 3 && !failure) {
+          const backoff = retryAfterMs || 1000 * (attempt + 1) ** 2;
+          await new Promise((r) => setTimeout(r, backoff + Math.random() * 500));
+        }
       }
       if (!data) {
         throw new Error(tOutside('uploadPartFailed', { part: i + 1, total: totalParts, error: lastError }));
       }
-      channelId = data.channelId;
-      chunks.push({
+      const chunk: TelegramChunk = {
         partIndex: i,
         messageId: data.messageId,
         fileId: data.fileId,
@@ -92,16 +212,35 @@ export class UploadService {
         chunkSize: data.chunkSize,
         signature: data.signature,
         sha256: data.chunkSha256,
-      });
-      if (onProgress) {
-        const done = Math.min(file.size, start + plainSlice.size);
-        const secs = Math.max(0.1, (Date.now() - started) / 1000);
-        onProgress(done / file.size, `${(done / secs / 1048576).toFixed(1)} MB/s`);
-      }
-    }
+      };
+      chunks[i] = chunk;
+      resume.chunks[String(i)] = chunk;
+      saveResume(key, resume);
+      doneBytes += plainSlice.size;
+      report();
+    };
 
+    const worker = async (): Promise<void> => {
+      while (!failure && cursor < missing.length) {
+        const i = missing[cursor];
+        cursor += 1;
+        try {
+          await uploadChunk(i);
+        } catch (err: any) {
+          failure = failure || err;
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(UPLOAD_CONCURRENCY, missing.length) }, worker),
+    );
+    if (failure) throw failure;
+
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
     return {
-      version: 2, provider: 'telegram', channelId,
+      version: 2, provider: 'telegram',
+      channelId: chunks[0]?.channelId || '',
+      nodeId: resume.nodeId,
       originalFilename: file.name, sha256Hash: null,
       totalParts, chunks,
       ...(encryption ? { encryption: encryption.meta } : {}),

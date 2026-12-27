@@ -28,7 +28,7 @@ describe('recovery codes', () => {
 
 describe('file limits', () => {
   it('keeps documented limits', () => {
-    expect(MAX_FILE_BYTES).toBe(500 * 1024 * 1024);
+    expect(MAX_FILE_BYTES).toBe(Math.floor(1.8 * 1024 * 1024 * 1024));
     expect(CHUNK_BYTES).toBeLessThan(4 * 1024 * 1024);
     expect(SEGMENT_BYTES).toBe(4 * 1024 * 1024);
     expect(PREVIEW_MAX_BYTES).toBe(32 * 1024 * 1024);

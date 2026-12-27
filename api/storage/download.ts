@@ -14,7 +14,7 @@ export default async function handler(req: any, res: any) {
   if (applyCors(req, res)) return;
   if (req.method !== 'POST') return json(res, 405, { error: 'Method Not Allowed' });
   const rlKey = `download:${clientIp(req)}`;
-  if (rateLimited(rlKey, 2400, 60 * 60 * 1000)) return tooMany(res, rlKey);
+  if (rateLimited(rlKey, 6000, 60 * 60 * 1000)) return tooMany(res, rlKey);
 
   const body = await readJson(req);
   const nodeId = String(body.nodeId || '');

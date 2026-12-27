@@ -14,7 +14,7 @@ import {
   readBody, signChunk, supabaseAsCaller, sleep, MAX_FILE_BYTES,
 } from '../_lib.js';
 
-export const config = { api: { bodyParser: false } };
+export const config = { api: { bodyParser: false }, maxDuration: 60 };
 
 const MAX_CHUNK = 4 * 1024 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,7 +27,7 @@ export default async function handler(req: any, res: any) {
   if (!user) return json(res, 401, { error: 'Unauthorized' });
   if (isPending(user)) return json(res, 403, { error: 'Account pending activation' });
   const rlKey = `upload:${user.id}`;
-  if (rateLimited(rlKey, 1200, 60 * 60 * 1000)) return tooMany(res, rlKey);
+  if (rateLimited(rlKey, 3000, 60 * 60 * 1000)) return tooMany(res, rlKey);
 
   let filename: string;
   try {
@@ -36,12 +36,12 @@ export default async function handler(req: any, res: any) {
     return json(res, 400, { error: 'Invalid file name encoding' });
   }
   const partIndex = Number(req.headers['x-part-index'] || 0);
-  if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 1000) {
+  if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 600) {
     return json(res, 400, { error: 'Invalid part index' });
   }
   const fileSize = Number(req.headers['x-file-size'] || 0);
   if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_BYTES) {
-    return json(res, 413, { error: 'File too large (max 500MB per file)' });
+    return json(res, 413, { error: 'File too large (max 1.8GB per file)' });
   }
   const nodeId = String(req.headers['x-node-id'] || '');
   if (!UUID_RE.test(nodeId)) {
@@ -56,16 +56,19 @@ export default async function handler(req: any, res: any) {
   }
   if (!body.length) return json(res, 400, { error: 'Empty chunk' });
   // Server-enforced total: the sum of reserved parts for this node
-  // can never exceed 500 MB, whatever X-File-Size claims.
+  // can never exceed 1.8 GB, whatever X-File-Size claims.
   const { data: reserved, error: reserveError } = await supabaseAsCaller(req).rpc(
     'reserve_upload_part',
     { p_node_id: nodeId, p_part_index: partIndex, p_size: body.length },
   );
   if (reserveError || reserved !== true) {
-    return json(res, 413, { error: 'File too large (max 500MB per file)' });
+    return json(res, 413, { error: 'File too large (max 1.8GB per file)' });
   }
 
-  const bots = poolOrder(partIndex);
+  // Seed mixes the node id so concurrent uploads of different files
+  // do not all start on the same bot for the same part index.
+  const seed = partIndex + [...nodeId].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const bots = poolOrder(seed);
   if (!bots.length) return json(res, 500, { error: 'Storage not configured' });
   const channelId = channelForFile(filename, req.headers['x-file-type'] as string);
   const partName = `${filename}.part${partIndex}`;

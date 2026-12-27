@@ -21,14 +21,18 @@ function pwaPrecachePlugin() {
       const swPath = join(dist, 'sw.js');
       if (!existsSync(swPath)) return;
       const assetsDir = join(dist, 'assets');
+      // Precache only the sign-in shell. Lazy views, the PDF engine
+      // (vendor + 1.4 MB worker), Radix and StreamSaver are runtime
+      // cached by sw.js when first used, so install stays small and
+      // a first visit on mobile data does not download the whole app.
+      const shellAsset = /^(index-|react-vendor-|supabase-vendor-|logo-)/;
       const assets = existsSync(assetsDir)
-        ? readdirSync(assetsDir).map((f) => `/assets/${f}`)
+        ? readdirSync(assetsDir).filter((f) => shellAsset.test(f)).map((f) => `/assets/${f}`)
         : [];
       const precache = [
         '/', '/index.html', '/offline.html', '/offline.js',
-        '/manifest.webmanifest', '/theme-init.js', '/favicon.ico', '/favicon.svg',
-        '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png',
-        '/icons/apple-touch-icon.png',
+        '/manifest.webmanifest', '/theme-init.js', '/favicon.svg',
+        '/icons/icon-192.png',
         ...assets,
       ];
       const hash = createHash('sha256');
