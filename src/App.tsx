@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, lazy, Suspense } from 'react';
 import { flushSync } from 'react-dom';
 import { allocationService } from './lib/services/allocation.service';
 import { uploadService } from './lib/services/upload.service';
@@ -19,12 +19,11 @@ import { FileExplorer } from './components/dashboard/FileExplorer';
 import { StorageNodes, TransferTask } from './components/dashboard/StorageNodes';
 import { ExecutiveDashboard } from './components/dashboard/ExecutiveDashboard';
 import { UploadGateway } from './components/dashboard/UploadGateway';
-const AnonymousShareView = React.lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
+const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 
 import { VFSNode, AppConfig, PooledAccount, isGoogleDriveRef, isTelegramRef, GoogleDriveRef, TelegramRef } from './types';
 import { calculateTotalStorage } from './lib/file-categories';
 import * as Select from '@radix-ui/react-select';
-import { ChevronDown, Check } from 'lucide-react';
 
 const Sidebar = ({
   activeUser,
@@ -1193,7 +1192,7 @@ export default function App() {
   }
 
   if (sharedNodeId) {
-    return (<React.Suspense fallback={null}><AnonymousShareView sharedNodeId={sharedNodeId} /></React.Suspense>);
+    return (<Suspense fallback={null}><AnonymousShareView sharedNodeId={sharedNodeId} /></Suspense>);
   }
 
   if (!isUserAuthenticated) {
