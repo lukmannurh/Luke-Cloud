@@ -102,3 +102,7 @@ artifacts/
 
 # Build & TypeScript Build Info
 *.tsbuildinfo
+
+!public/*.html
+!docs/*.png
+!public/icons/*.png

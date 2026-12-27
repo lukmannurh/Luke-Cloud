@@ -1,26 +1,5 @@
 import { supabase } from './services/supabaseClient';
 
-const baseURL = import.meta.env.VITE_AUTH_MODE === 'live' ? window.location.origin : 'http://localhost:5173';
-
-const syncToken = async (res: Response) => {
-  const jwtToken = res.headers.get("set-auth-jwt");
-  if (jwtToken) {
-    localStorage.setItem("custom_auth_token", jwtToken);
-    await supabase.auth.setSession({
-      access_token: jwtToken,
-      refresh_token: ""
-    });
-  }
-};
-
-const getHeaders = () => {
-  const token = localStorage.getItem("custom_auth_token");
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-  };
-};
-
 export const authClient = {
   signUp: {
     email: async (payload: any) => {

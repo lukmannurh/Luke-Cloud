@@ -129,13 +129,19 @@ self.addEventListener('fetch', event => {
 })
 
 // ---- Luke Cloud PWA: cache app shell/static only ----
-// Never cache API, auth, Supabase, or private files.
-const PWA_CACHE = 'luke-cloud-shell-v1'
-const PWA_PRECACHE = ['/offline.html', '/manifest.webmanifest',
+// Never cache API, auth, Supabase, or private files. StreamSaver
+// downloads are handled by the fetch listener above; this listener
+// must not respond to them.
+const PWA_CACHE = 'luke-cloud-shell-v2'
+const PWA_PRECACHE = ['/offline.html', '/manifest.webmanifest', '/theme-init.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png']
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(PWA_CACHE).then(c => c.addAll(PWA_PRECACHE)).catch(() => {}))
+  event.waitUntil(
+    caches.open(PWA_CACHE)
+      .then(c => Promise.allSettled(PWA_PRECACHE.map(u => c.add(u))))
+      .catch(() => {})
+  )
 })
 
 self.addEventListener('activate', event => {
@@ -151,11 +157,24 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
+  if (map.has(req.url) || url.pathname.endsWith('/ping')) return
   if (url.pathname.startsWith('/api/')) return
+  if (url.pathname === '/sw.js' || url.pathname === '/mitm.html' ||
+      url.pathname === '/mitm.js') return
 
   if (req.mode === 'navigate') {
     // Network first so deploys and auth state are always fresh.
-    event.respondWith(fetch(req).catch(() => caches.match('/offline.html')))
+    // Cache a copy of the shell under a fixed key for offline use.
+    event.respondWith(
+      fetch(req).then(res => {
+        if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+          const copy = res.clone()
+          caches.open(PWA_CACHE).then(c => c.put('/index.html', copy)).catch(() => {})
+        }
+        return res
+      }).catch(async () =>
+        (await caches.match('/index.html')) || caches.match('/offline.html'))
+    )
     return
   }
 
@@ -163,7 +182,9 @@ self.addEventListener('fetch', event => {
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/manifest.webmanifest' ||
     url.pathname === '/offline.html' ||
-    url.pathname === '/favicon.ico'
+    url.pathname === '/theme-init.js' ||
+    url.pathname === '/favicon.ico' ||
+    url.pathname === '/favicon.svg'
   if (!isStatic) return
 
   event.respondWith(

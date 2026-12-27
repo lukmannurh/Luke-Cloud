@@ -1,0 +1,513 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Moon, Sun, Monitor } from 'lucide-react';
+
+export type Language = 'en' | 'id';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
+
+const LANG_KEY = 'luke-cloud-language';
+const THEME_KEY = 'luke-cloud-theme';
+
+export const translations = {
+  en: {
+    appName: 'Luke Cloud',
+    dashboard: 'Dashboard', files: 'Files', myDrive: 'My Drive', storage: 'Storage',
+    profile: 'Profile', trash: 'Trash', signOut: 'Sign out', signIn: 'Sign in',
+    createAccount: 'Create account', cancel: 'Cancel', save: 'Save', saving: 'Saving...',
+    delete: 'Delete', download: 'Download', upload: 'Upload', new: 'New',
+    newFolder: 'New folder', uploadFiles: 'Upload files', uploadFolder: 'Upload folder',
+    refresh: 'Refresh', search: 'Search', searchFiles: 'Search files', sort: 'Sort',
+    alphabetical: 'Name', lastModified: 'Last modified', fileSize: 'File size',
+    ascending: 'Ascending', descending: 'Descending', gridView: 'Grid view', listView: 'List view',
+    openMenu: 'Open menu', close: 'Close', back: 'Back', retry: 'Retry', undo: 'Undo',
+    language: 'Language', theme: 'Theme', system: 'System', light: 'Light', dark: 'Dark',
+    english: 'English', indonesian: 'Bahasa Indonesia',
+    checkingSession: 'Checking session...',
+    storageUsed: 'Storage used', used: 'used', maxFileSize: 'Maximum 500 MB per file.',
+    emptyFolder: 'This folder is empty', emptyFolderHint: 'Upload files or drag them here.',
+    loadingFiles: 'Loading files', name: 'Name', size: 'Size', type: 'Type', location: 'Location',
+    owner: 'Owner', me: 'Me', created: 'Created', modified: 'Modified', details: 'Details',
+    rename: 'Rename', moveTo: 'Move to', makeCopy: 'Make a copy', shareLink: 'Share link',
+    copyPublicLink: 'Copy public link', stopSharing: 'Stop sharing',
+    publicLinkCopied: 'Public link copied. Anyone with this link can open it.',
+    shareLinkFailed: 'Could not create the share link. Try again.',
+    sharingStopped: 'Sharing stopped. The public link no longer works.',
+    stopSharingFailed: 'Could not stop sharing. Try again.',
+    copyTo: 'Copy to...', moveToTitle: 'Move to...', rootFolder: 'My Drive',
+    selectFolder: 'Select a folder', noFolders: 'No folders yet.',
+    preview: 'Preview', previewUnavailable: 'Preview unavailable',
+    previewTypes: 'Preview is available for images, videos, PDF, and text files up to {limit}. Download this file to open it.',
+    previewTooLarge: 'This file is {size}. Preview is limited to {limit} so the browser does not run out of memory. Download it instead; large downloads are streamed when the browser supports it.',
+    previewFailed: 'Preview failed',
+    previewFailedHint: 'The preview did not load. The file may be incomplete, or the connection dropped.',
+    loadingPreview: 'Loading preview...', downloadFile: 'Download file',
+    downloadQuestion: 'Download {name}?', proceed: 'Download',
+    folder: 'Folder', file: 'File', filesCount: '{count} files', foldersCount: '{count} folders',
+    fileFolderCount: '{files} files, {folders} folders',
+    // Auth
+    signInTitle: 'Sign in to Luke Cloud', createTitle: 'Create your account',
+    haveAccount: 'Already have an account?', noAccount: "Don't have an account?",
+    fullName: 'Full name', username: 'Username', password: 'Password',
+    yourName: 'Your name', inviteCode: 'Invite code', invitePlaceholder: 'Invite code from the owner',
+    inviteRequired: 'New accounts need a one-time invite code from the owner.',
+    googleExistingOnly: 'Google sign-in works only for accounts that are already registered. To create an account, use an invite code with a username and password.',
+    googleRejected: 'Google sign-in was rejected because this Google account is not registered yet. Create an account with an invite code, a username, and a password. Google sign-in is only for registered accounts.',
+    continueGoogle: 'Continue with Google', continueGuest: 'Continue as guest',
+    orContinueWith: 'or continue with',
+    privateStorageNote: 'Private storage. Files are stored on Telegram servers and are not end-to-end encrypted.',
+    tagline: 'Private file storage for family and friends. Files are stored on Telegram servers.',
+    usernameTaken: 'This username is already taken. Choose another.',
+    usernamePattern: 'Use letters, numbers, and underscores only.',
+    accountCreated: 'Account created. Sign in with your username and password.',
+    signInFailed: 'Sign-in failed. Check your username and password.',
+    inviteInvalid: 'The invite code is invalid, expired, or already used. Ask the owner for a new one-time code.',
+    authFailed: 'Authentication failed. Try again.',
+    guestReady: 'Guest account ready', guestReadyHint: 'Copy these credentials if you need them later. The guest account still needs an invite code.',
+    copyUsername: 'Copy username', copyPassword: 'Copy password',
+    copied: 'Copied to clipboard.', copyFailed: 'Copy failed. Select the text and copy it manually.',
+    continueDashboard: 'Continue to dashboard', activating: 'Activating...',
+    downloadCredentials: 'Download credentials (.txt)',
+    guestFailed: 'Could not create the guest account. Try again.',
+    credentialsFileNote: 'Keep these credentials safe.',
+    showPassword: 'Show password', hidePassword: 'Hide password',
+    forgotPassword: 'Forgot password?', recoveryTitle: 'Reset password',
+    recoveryHint: 'Enter your username, your one-time recovery code, and a new password. The code stops working after one use.',
+    recoveryCode: 'Recovery code', newPassword: 'New password', confirmNewPassword: 'Repeat new password',
+    resetPassword: 'Reset password', resetting: 'Resetting...',
+    recoverySuccess: 'Password reset. Sign in with the new password.',
+    recoveryFailed: 'Recovery failed. Check the username and code, then try again.',
+    passwordTooShort: 'Password must be at least 8 characters.',
+    passwordMismatch: 'The new passwords do not match.',
+    backToSignIn: 'Back to sign in',
+    // Profile
+    displayName: 'Display name', saveName: 'Save name', nameSaved: 'Display name saved.',
+    nameEmpty: 'Display name cannot be empty.', nameSaveFailed: 'Could not save the name. Try again.',
+    email: 'Email', joined: 'Joined', changePassword: 'Change password',
+    currentPassword: 'Current password', passwordMin: 'New password (at least 8 characters)',
+    repeatNewPassword: 'Repeat new password', changing: 'Changing...',
+    enterCurrentPassword: 'Enter your current password.',
+    passwordMustDiffer: 'The new password must differ from the current password.',
+    currentPasswordWrong: 'Current password is wrong. Password was not changed.',
+    passwordChanged: 'Password changed. Use the new password next time you sign in.',
+    passwordChangeFailed: 'Could not change the password. Try again.',
+    googlePasswordNote: 'This account signs in with Google, so there is no Luke Cloud password to change here. Change the password in your Google account.',
+    recoverySection: 'Recovery code',
+    recoveryExplain: 'A recovery code resets your password without signing in. It works once. Store it somewhere safe; it is shown only once.',
+    recoveryActive: 'A recovery code is active (created {date}).',
+    recoveryNone: 'No recovery code yet.',
+    generateRecovery: 'Generate recovery code', regenerateRecovery: 'Generate a new code',
+    generating: 'Generating...', revokeRecovery: 'Revoke code', revoking: 'Revoking...',
+    recoveryGenerated: 'Save this code now. It will not be shown again. Generating a new code replaces this one.',
+    recoveryRevoked: 'Recovery code revoked.',
+    recoveryGenerateFailed: 'Could not create a recovery code. Try again.',
+    recoveryRevokeFailed: 'Could not revoke the recovery code. Try again.',
+    copyCode: 'Copy code', preferences: 'Preferences',
+    preferencesHint: 'Language and theme are saved on this device and in your profile.',
+    // Dashboard / storage
+    quickActions: 'Quick actions', sharedLinks: 'Shared links',
+    sharedLinksHint: 'Files you shared', uploadFolderHint: 'Upload a whole folder',
+    newFolderHint: 'Create a folder', recentlyChanged: 'Recently changed',
+    noFilesYet: 'No files yet.', totalFiles: 'Total files', totalFolders: 'Total folders',
+    uploadedFiles: 'Uploaded files', foldersCreated: 'Folders you created',
+    storedOn: 'Stored on', notEncrypted: 'Files are not end-to-end encrypted',
+    images: 'Images', videos: 'Videos', documents: 'Documents', other: 'Other',
+    largestFiles: 'Largest files', largestFilesHint: 'Your largest files.',
+    transfers: 'Transfers', root: 'Root',
+    storageNote: 'Files are stored on Telegram servers.',
+    // Upload / download
+    uploading: 'Uploading...', pending: 'Pending...', complete: 'Complete',
+    uploadFailed: 'Upload failed', downloadFailed: 'Download failed',
+    transferComplete: 'Transfer complete', transferFailed: 'Transfer failed',
+    transferring: 'Transferring {name}...', fetching: 'Fetching {name}',
+    downloading: 'Downloading...', activeUpload: 'Active upload',
+    uploadComplete: 'Upload complete', uploadingItems: 'Uploading {count} items',
+    uploadingItemsDots: 'Uploading {count} items...', maximize: 'Maximize', minimize: 'Minimize',
+    dropToUpload: 'Drop files to upload', dropHint: 'Files will be uploaded to {folder}',
+    uploadInProgressLeave: 'Upload in progress. Leaving will pause or cancel your upload.',
+    fileTooLarge: 'File is too large: {size}. Maximum 500 MB per file.',
+    loginRequiredUpload: 'Sign in to upload.',
+    uploadPartFailed: 'Upload failed at part {part}/{total}: {error}. Check the connection and try again.',
+    downloadSegmentFailed: 'Download failed (HTTP {status}).',
+    missingNodeId: 'Missing file reference for download.',
+    streamingDownload: 'Streaming to your device...',
+    // Delete / trash
+    moveToTrashTitle: 'Move to trash?',
+    moveToTrashHint: '{name} will move to Trash. You can restore it for 30 days. Sharing stops immediately.',
+    moveToTrash: 'Move to trash', movedToTrash: '{name} moved to Trash.',
+    trashHint: 'Items are permanently deleted after 30 days. Sharing is off while an item is in Trash.',
+    trashEmpty: 'Trash is empty.', restore: 'Restore', restored: '{name} restored.',
+    deleteForever: 'Delete permanently', emptyTrash: 'Empty trash',
+    deleteForeverTitle: 'Delete permanently?',
+    deleteForeverHint: '{name} will be deleted from Telegram and cannot be restored.',
+    emptyTrashTitle: 'Empty trash?',
+    emptyTrashHint: 'All items in Trash will be deleted permanently. This cannot be undone.',
+    deletedForever: '{name} deleted permanently.', trashEmptied: 'Trash emptied.',
+    deletedOn: 'Deleted {date}', daysLeft: '{count} days left', expiresToday: 'Expires today',
+    actionFailed: 'Action failed: {error}',
+    createFolder: 'Create folder', folderName: 'Folder name', create: 'Create',
+    signOutTitle: 'Sign out', signOutQuestion: 'Sign out of your account?',
+    installApp: 'Install Luke Cloud', installHint: 'Add it to your home screen for faster access.',
+    install: 'Install', dismiss: 'Dismiss',
+    // Share
+    sharedUnavailable: 'Unavailable',
+    sharedNotFound: 'This file may have been deleted, or the link is invalid.',
+    publicFolder: 'Public folder', itemsCount: '{count} item(s)',
+    sharedVia: 'Shared via Luke Cloud', generatingPreview: 'Generating preview...',
+    previewUseDownload: 'Use the download button to access this file.',
+    downloadingChunks: 'Downloading...', downloadRetry: 'Download failed. Retry',
+    // Errors from services
+    unauthorizedVfs: 'Sign in to access your files.',
+    parentNotFound: 'Parent folder not found.', nodeNotFound: 'Item not found.',
+    rootProtected: 'The root folder cannot be changed.',
+    moveIntoSelf: 'A folder cannot be moved into itself.',
+    moveIntoChild: 'A folder cannot be moved into its own contents.',
+    targetFolderMissing: 'Target folder not found.',
+    permanentDeleteFailed: 'Permanent delete failed on the server (HTTP {status}). The item was not deleted.',
+    emptyFileNote: 'Empty file (0 bytes).',
+    mobileNavigation: 'Mobile navigation', dashboardShort: 'Home',
+    deleteFolderTitle: 'Move folder to trash?', deleteFileTitle: 'Move file to trash?',
+    deleteQuestion: '{name} will move to Trash. You can restore it for 30 days. Sharing stops immediately.',
+    restoreFailed: 'Restore failed', deleteFailed: 'Delete failed',
+    downloadComplete: 'Download complete',
+  },
+  id: {
+    appName: 'Luke Cloud',
+    dashboard: 'Dasbor', files: 'File', myDrive: 'Drive Saya', storage: 'Penyimpanan',
+    profile: 'Profil', trash: 'Sampah', signOut: 'Keluar', signIn: 'Masuk',
+    createAccount: 'Buat akun', cancel: 'Batal', save: 'Simpan', saving: 'Menyimpan...',
+    delete: 'Hapus', download: 'Unduh', upload: 'Unggah', new: 'Baru',
+    newFolder: 'Folder baru', uploadFiles: 'Unggah file', uploadFolder: 'Unggah folder',
+    refresh: 'Muat ulang', search: 'Cari', searchFiles: 'Cari file', sort: 'Urutkan',
+    alphabetical: 'Nama', lastModified: 'Terakhir diubah', fileSize: 'Ukuran file',
+    ascending: 'Naik', descending: 'Turun', gridView: 'Tampilan grid', listView: 'Tampilan daftar',
+    openMenu: 'Buka menu', close: 'Tutup', back: 'Kembali', retry: 'Coba lagi', undo: 'Urungkan',
+    language: 'Bahasa', theme: 'Tema', system: 'Sistem', light: 'Terang', dark: 'Gelap',
+    english: 'English', indonesian: 'Bahasa Indonesia',
+    checkingSession: 'Memeriksa sesi...',
+    storageUsed: 'Penyimpanan terpakai', used: 'terpakai', maxFileSize: 'Maksimal 500 MB per file.',
+    emptyFolder: 'Folder ini kosong', emptyFolderHint: 'Unggah file atau seret ke sini.',
+    loadingFiles: 'Memuat file', name: 'Nama', size: 'Ukuran', type: 'Jenis', location: 'Lokasi',
+    owner: 'Pemilik', me: 'Saya', created: 'Dibuat', modified: 'Diubah', details: 'Detail',
+    rename: 'Ganti nama', moveTo: 'Pindahkan ke', makeCopy: 'Buat salinan', shareLink: 'Bagikan tautan',
+    copyPublicLink: 'Salin tautan publik', stopSharing: 'Berhenti membagikan',
+    publicLinkCopied: 'Tautan publik disalin. Siapa pun yang punya tautan ini bisa membukanya.',
+    shareLinkFailed: 'Tautan berbagi gagal dibuat. Coba lagi.',
+    sharingStopped: 'Berbagi dihentikan. Tautan publik tidak berlaku lagi.',
+    stopSharingFailed: 'Gagal menghentikan berbagi. Coba lagi.',
+    copyTo: 'Salin ke...', moveToTitle: 'Pindahkan ke...', rootFolder: 'Drive Saya',
+    selectFolder: 'Pilih folder', noFolders: 'Belum ada folder.',
+    preview: 'Pratinjau', previewUnavailable: 'Pratinjau tidak tersedia',
+    previewTypes: 'Pratinjau tersedia untuk gambar, video, PDF, dan file teks sampai {limit}. Unduh file ini untuk membukanya.',
+    previewTooLarge: 'File ini berukuran {size}. Pratinjau dibatasi {limit} agar browser tidak kehabisan memori. Unduh saja; unduhan besar dialirkan bila browser mendukung.',
+    previewFailed: 'Pratinjau gagal',
+    previewFailedHint: 'Pratinjau tidak termuat. File mungkin tidak lengkap, atau koneksi terputus.',
+    loadingPreview: 'Memuat pratinjau...', downloadFile: 'Unduh file',
+    downloadQuestion: 'Unduh {name}?', proceed: 'Unduh',
+    folder: 'Folder', file: 'File', filesCount: '{count} file', foldersCount: '{count} folder',
+    fileFolderCount: '{files} file, {folders} folder',
+    signInTitle: 'Masuk ke Luke Cloud', createTitle: 'Buat akun Anda',
+    haveAccount: 'Sudah punya akun?', noAccount: 'Belum punya akun?',
+    fullName: 'Nama lengkap', username: 'Nama pengguna', password: 'Kata sandi',
+    yourName: 'Nama Anda', inviteCode: 'Kode undangan', invitePlaceholder: 'Kode undangan dari pemilik',
+    inviteRequired: 'Akun baru butuh kode undangan sekali pakai dari pemilik.',
+    googleExistingOnly: 'Masuk dengan Google hanya untuk akun yang sudah terdaftar. Untuk membuat akun, pakai kode undangan dengan nama pengguna dan kata sandi.',
+    googleRejected: 'Masuk dengan Google ditolak karena akun Google ini belum terdaftar. Buat akun dengan kode undangan, nama pengguna, dan kata sandi. Google hanya untuk akun terdaftar.',
+    continueGoogle: 'Lanjutkan dengan Google', continueGuest: 'Lanjutkan sebagai tamu',
+    orContinueWith: 'atau lanjutkan dengan',
+    privateStorageNote: 'Penyimpanan pribadi. File disimpan di server Telegram dan tidak terenkripsi end-to-end.',
+    tagline: 'Penyimpanan file pribadi untuk keluarga dan teman. File disimpan di server Telegram.',
+    usernameTaken: 'Nama pengguna ini sudah dipakai. Pilih yang lain.',
+    usernamePattern: 'Gunakan huruf, angka, dan garis bawah saja.',
+    accountCreated: 'Akun dibuat. Masuk dengan nama pengguna dan kata sandi Anda.',
+    signInFailed: 'Gagal masuk. Periksa nama pengguna dan kata sandi Anda.',
+    inviteInvalid: 'Kode undangan tidak valid, kedaluwarsa, atau sudah dipakai. Minta kode sekali pakai baru ke pemilik.',
+    authFailed: 'Autentikasi gagal. Coba lagi.',
+    guestReady: 'Akun tamu siap', guestReadyHint: 'Salin data masuk ini bila diperlukan nanti. Akun tamu tetap butuh kode undangan.',
+    copyUsername: 'Salin nama pengguna', copyPassword: 'Salin kata sandi',
+    copied: 'Disalin ke clipboard.', copyFailed: 'Gagal menyalin. Pilih teksnya lalu salin manual.',
+    continueDashboard: 'Lanjut ke dasbor', activating: 'Mengaktifkan...',
+    downloadCredentials: 'Unduh data masuk (.txt)',
+    guestFailed: 'Akun tamu gagal dibuat. Coba lagi.',
+    credentialsFileNote: 'Simpan data masuk ini baik-baik.',
+    showPassword: 'Tampilkan kata sandi', hidePassword: 'Sembunyikan kata sandi',
+    forgotPassword: 'Lupa kata sandi?', recoveryTitle: 'Atur ulang kata sandi',
+    recoveryHint: 'Isi nama pengguna, kode pemulihan sekali pakai, dan kata sandi baru. Kode tidak berlaku lagi setelah dipakai.',
+    recoveryCode: 'Kode pemulihan', newPassword: 'Kata sandi baru', confirmNewPassword: 'Ulangi kata sandi baru',
+    resetPassword: 'Atur ulang kata sandi', resetting: 'Mengatur ulang...',
+    recoverySuccess: 'Kata sandi diatur ulang. Masuk dengan kata sandi baru.',
+    recoveryFailed: 'Pemulihan gagal. Periksa nama pengguna dan kode, lalu coba lagi.',
+    passwordTooShort: 'Kata sandi minimal 8 karakter.',
+    passwordMismatch: 'Kata sandi baru tidak sama.',
+    backToSignIn: 'Kembali masuk',
+    displayName: 'Nama tampilan', saveName: 'Simpan nama', nameSaved: 'Nama tampilan disimpan.',
+    nameEmpty: 'Nama tampilan tidak boleh kosong.', nameSaveFailed: 'Nama gagal disimpan. Coba lagi.',
+    email: 'Email', joined: 'Bergabung', changePassword: 'Ubah kata sandi',
+    currentPassword: 'Kata sandi saat ini', passwordMin: 'Kata sandi baru (minimal 8 karakter)',
+    repeatNewPassword: 'Ulangi kata sandi baru', changing: 'Mengubah...',
+    enterCurrentPassword: 'Isi kata sandi saat ini.',
+    passwordMustDiffer: 'Kata sandi baru harus berbeda dari kata sandi saat ini.',
+    currentPasswordWrong: 'Kata sandi saat ini salah. Kata sandi tidak diubah.',
+    passwordChanged: 'Kata sandi diubah. Pakai kata sandi baru saat masuk berikutnya.',
+    passwordChangeFailed: 'Kata sandi gagal diubah. Coba lagi.',
+    googlePasswordNote: 'Akun ini masuk lewat Google, jadi tidak ada kata sandi Luke Cloud yang diubah di sini. Ubah kata sandi di akun Google Anda.',
+    recoverySection: 'Kode pemulihan',
+    recoveryExplain: 'Kode pemulihan mengatur ulang kata sandi tanpa masuk. Kode hanya berlaku sekali. Simpan di tempat aman; kode hanya ditampilkan sekali.',
+    recoveryActive: 'Kode pemulihan aktif (dibuat {date}).',
+    recoveryNone: 'Belum ada kode pemulihan.',
+    generateRecovery: 'Buat kode pemulihan', regenerateRecovery: 'Buat kode baru',
+    generating: 'Membuat...', revokeRecovery: 'Cabut kode', revoking: 'Mencabut...',
+    recoveryGenerated: 'Simpan kode ini sekarang. Kode tidak ditampilkan lagi. Membuat kode baru mengganti kode ini.',
+    recoveryRevoked: 'Kode pemulihan dicabut.',
+    recoveryGenerateFailed: 'Kode pemulihan gagal dibuat. Coba lagi.',
+    recoveryRevokeFailed: 'Kode pemulihan gagal dicabut. Coba lagi.',
+    copyCode: 'Salin kode', preferences: 'Preferensi',
+    preferencesHint: 'Bahasa dan tema disimpan di perangkat ini dan di profil Anda.',
+    quickActions: 'Aksi cepat', sharedLinks: 'Tautan berbagi',
+    sharedLinksHint: 'File yang Anda bagikan', uploadFolderHint: 'Unggah satu folder penuh',
+    newFolderHint: 'Buat folder', recentlyChanged: 'Terbaru diubah',
+    noFilesYet: 'Belum ada file.', totalFiles: 'Total file', totalFolders: 'Total folder',
+    uploadedFiles: 'File terunggah', foldersCreated: 'Folder yang Anda buat',
+    storedOn: 'Disimpan di', notEncrypted: 'File tidak terenkripsi end-to-end',
+    images: 'Gambar', videos: 'Video', documents: 'Dokumen', other: 'Lainnya',
+    largestFiles: 'File terbesar', largestFilesHint: 'File terbesar Anda.',
+    transfers: 'Transfer', root: 'Utama',
+    storageNote: 'File disimpan di server Telegram.',
+    uploading: 'Mengunggah...', pending: 'Menunggu...', complete: 'Selesai',
+    uploadFailed: 'Unggah gagal', downloadFailed: 'Unduh gagal',
+    transferComplete: 'Transfer selesai', transferFailed: 'Transfer gagal',
+    transferring: 'Mentransfer {name}...', fetching: 'Mengambil {name}',
+    downloading: 'Mengunduh...', activeUpload: 'Unggahan aktif',
+    uploadComplete: 'Unggahan selesai', uploadingItems: 'Mengunggah {count} item',
+    uploadingItemsDots: 'Mengunggah {count} item...', maximize: 'Perbesar', minimize: 'Perkecil',
+    dropToUpload: 'Lepaskan file untuk mengunggah', dropHint: 'File akan diunggah ke {folder}',
+    uploadInProgressLeave: 'Unggahan berjalan. Keluar akan menjeda atau membatalkan unggahan Anda.',
+    fileTooLarge: 'File terlalu besar: {size}. Maksimal 500 MB per file.',
+    loginRequiredUpload: 'Masuk untuk mengunggah.',
+    uploadPartFailed: 'Unggah gagal di bagian {part}/{total}: {error}. Periksa koneksi lalu coba lagi.',
+    downloadSegmentFailed: 'Unduh gagal (HTTP {status}).',
+    missingNodeId: 'Referensi file untuk unduhan tidak ada.',
+    streamingDownload: 'Mengalirkan ke perangkat Anda...',
+    moveToTrashTitle: 'Pindahkan ke Sampah?',
+    moveToTrashHint: '{name} akan pindah ke Sampah. Anda bisa memulihkannya selama 30 hari. Berbagi berhenti saat itu juga.',
+    moveToTrash: 'Pindahkan ke Sampah', movedToTrash: '{name} dipindah ke Sampah.',
+    trashHint: 'Item dihapus permanen setelah 30 hari. Berbagi mati selama item di Sampah.',
+    trashEmpty: 'Sampah kosong.', restore: 'Pulihkan', restored: '{name} dipulihkan.',
+    deleteForever: 'Hapus permanen', emptyTrash: 'Kosongkan Sampah',
+    deleteForeverTitle: 'Hapus permanen?',
+    deleteForeverHint: '{name} akan dihapus dari Telegram dan tidak bisa dipulihkan.',
+    emptyTrashTitle: 'Kosongkan Sampah?',
+    emptyTrashHint: 'Semua item di Sampah akan dihapus permanen. Ini tidak bisa diurungkan.',
+    deletedForever: '{name} dihapus permanen.', trashEmptied: 'Sampah dikosongkan.',
+    deletedOn: 'Dihapus {date}', daysLeft: '{count} hari tersisa', expiresToday: 'Kedaluwarsa hari ini',
+    actionFailed: 'Aksi gagal: {error}',
+    createFolder: 'Buat folder', folderName: 'Nama folder', create: 'Buat',
+    signOutTitle: 'Keluar', signOutQuestion: 'Keluar dari akun Anda?',
+    installApp: 'Pasang Luke Cloud', installHint: 'Tambahkan ke layar utama agar lebih cepat dibuka.',
+    install: 'Pasang', dismiss: 'Tutup',
+    sharedUnavailable: 'Tidak tersedia',
+    sharedNotFound: 'File ini mungkin sudah dihapus, atau tautannya tidak valid.',
+    publicFolder: 'Folder publik', itemsCount: '{count} item',
+    sharedVia: 'Dibagikan lewat Luke Cloud', generatingPreview: 'Membuat pratinjau...',
+    previewUseDownload: 'Gunakan tombol unduh untuk membuka file ini.',
+    downloadingChunks: 'Mengunduh...', downloadRetry: 'Unduh gagal. Coba lagi',
+    unauthorizedVfs: 'Masuk untuk mengakses file Anda.',
+    parentNotFound: 'Folder induk tidak ditemukan.', nodeNotFound: 'Item tidak ditemukan.',
+    rootProtected: 'Folder utama tidak bisa diubah.',
+    moveIntoSelf: 'Folder tidak bisa dipindah ke dirinya sendiri.',
+    moveIntoChild: 'Folder tidak bisa dipindah ke dalam isinya sendiri.',
+    targetFolderMissing: 'Folder tujuan tidak ditemukan.',
+    permanentDeleteFailed: 'Hapus permanen gagal di server (HTTP {status}). Item tidak dihapus.',
+    emptyFileNote: 'File kosong (0 byte).',
+    mobileNavigation: 'Navigasi seluler', dashboardShort: 'Beranda',
+    deleteFolderTitle: 'Pindahkan folder ke sampah?', deleteFileTitle: 'Pindahkan file ke sampah?',
+    deleteQuestion: '{name} akan dipindahkan ke Sampah. Anda dapat memulihkannya selama 30 hari. Berbagi langsung berhenti.',
+    restoreFailed: 'Pemulihan gagal', deleteFailed: 'Penghapusan gagal',
+    downloadComplete: 'Unduhan selesai',
+  },
+} as const;
+
+export type TranslationKey = keyof typeof translations.en;
+
+export function currentLanguage(): Language {
+  try {
+    const stored = localStorage.getItem(LANG_KEY);
+    if (stored === 'en' || stored === 'id') return stored;
+  } catch { /* ignore */ }
+  return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('id') ? 'id' : 'en';
+}
+
+export function translate(lang: Language, key: TranslationKey, vars?: Record<string, string | number>): string {
+  let text: string = translations[lang][key] || translations.en[key] || key;
+  if (vars) {
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+/** For service-layer errors outside React. */
+export function tOutside(key: TranslationKey, vars?: Record<string, string | number>): string {
+  return translate(currentLanguage(), key, vars);
+}
+
+export function formatSize(bytes: number | string | undefined | null, lang: Language): string {
+  const value = Number(bytes);
+  if (!value || Number.isNaN(value)) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  const amount = value / Math.pow(1024, i);
+  const formatted = new Intl.NumberFormat(lang === 'id' ? 'id-ID' : 'en-US', {
+    maximumFractionDigits: amount >= 100 ? 0 : 2,
+  }).format(amount);
+  return `${formatted} ${units[i]}`;
+}
+
+export function formatDate(value: string | number | Date | undefined | null, lang: Language): string {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
+    day: 'numeric', month: 'long', year: 'numeric',
+  });
+}
+
+export function formatDateShort(value: string | number | Date | undefined | null, lang: Language): string {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US');
+}
+
+function storedTheme(): ThemePreference {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    if (value === 'light' || value === 'dark' || value === 'system') return value;
+  } catch { /* ignore */ }
+  return 'system';
+}
+
+function applyTheme(resolved: ResolvedTheme) {
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f6f7fb' : '#0a0a1a');
+}
+
+interface PreferencesValue {
+  language: Language;
+  setLanguage: (lang: Language) => void;
+  themePreference: ThemePreference;
+  setThemePreference: (pref: ThemePreference) => void;
+  resolvedTheme: ResolvedTheme;
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  formatSize: (bytes: number | string | undefined | null) => string;
+  formatDate: (value: string | number | Date | undefined | null) => string;
+  formatDateShort: (value: string | number | Date | undefined | null) => string;
+}
+
+const PreferencesContext = createContext<PreferencesValue | null>(null);
+
+export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [language, setLanguageState] = useState<Language>(() => currentLanguage());
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => storedTheme());
+  const [systemLight, setSystemLight] = useState<boolean>(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: light)').matches,
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (event: MediaQueryListEvent) => setSystemLight(event.matches);
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
+
+  const resolvedTheme: ResolvedTheme =
+    themePreference === 'system' ? (systemLight ? 'light' : 'dark') : themePreference;
+
+  useEffect(() => { applyTheme(resolvedTheme); }, [resolvedTheme]);
+  useEffect(() => { document.documentElement.lang = language === 'id' ? 'id' : 'en'; }, [language]);
+
+  const value = useMemo<PreferencesValue>(() => ({
+    language,
+    setLanguage: (lang) => {
+      setLanguageState(lang);
+      try { localStorage.setItem(LANG_KEY, lang); } catch { /* ignore */ }
+    },
+    themePreference,
+    setThemePreference: (pref) => {
+      setThemePreferenceState(pref);
+      try { localStorage.setItem(THEME_KEY, pref); } catch { /* ignore */ }
+    },
+    resolvedTheme,
+    t: (key, vars) => translate(language, key, vars),
+    formatSize: (bytes) => formatSize(bytes, language),
+    formatDate: (date) => formatDate(date, language),
+    formatDateShort: (date) => formatDateShort(date, language),
+  }), [language, themePreference, resolvedTheme]);
+
+  return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
+}
+
+export function usePreferences(): PreferencesValue {
+  const value = useContext(PreferencesContext);
+  if (!value) throw new Error('usePreferences must be used inside PreferencesProvider');
+  return value;
+}
+
+const segmentedButton = (active: boolean) =>
+  `min-h-[40px] px-3 py-1.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+    active ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-100 hover:bg-surface-3/40'
+  }`;
+
+export function LanguageToggle({ compact = false }: { compact?: boolean }) {
+  const { language, setLanguage, t } = usePreferences();
+  return (
+    <div className="flex items-center gap-1 rounded-xl border border-border-subtle/60 bg-surface-2 p-1" role="group" aria-label={t('language')}>
+      <button type="button" className={segmentedButton(language === 'id')} onClick={() => setLanguage('id')} aria-pressed={language === 'id'}>
+        {compact ? 'ID' : 'Bahasa Indonesia'}
+      </button>
+      <button type="button" className={segmentedButton(language === 'en')} onClick={() => setLanguage('en')} aria-pressed={language === 'en'}>
+        {compact ? 'EN' : 'English'}
+      </button>
+    </div>
+  );
+}
+
+export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+  const { themePreference, setThemePreference, resolvedTheme, t } = usePreferences();
+  if (compact) {
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    return (
+      <button
+        type="button"
+        onClick={() => setThemePreference(next)}
+        aria-label={`${t('theme')}: ${t(resolvedTheme)}`}
+        title={`${t('theme')}: ${t(resolvedTheme)}`}
+        className="grid size-11 place-items-center rounded-xl border border-border-subtle/60 bg-surface-2 text-zinc-300 hover:text-zinc-100 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      >
+        {resolvedTheme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+      </button>
+    );
+  }
+  const options: Array<{ value: ThemePreference; icon: typeof Sun; label: TranslationKey }> = [
+    { value: 'system', icon: Monitor, label: 'system' },
+    { value: 'light', icon: Sun, label: 'light' },
+    { value: 'dark', icon: Moon, label: 'dark' },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border-subtle/60 bg-surface-2 p-1" role="group" aria-label={t('theme')}>
+      {options.map(({ value, icon: Icon, label }) => (
+        <button
+          key={value}
+          type="button"
+          className={`${segmentedButton(themePreference === value)} flex items-center gap-1.5`}
+          onClick={() => setThemePreference(value)}
+          aria-pressed={themePreference === value}
+        >
+          <Icon className="w-4 h-4" /> {t(label)}
+        </button>
+      ))}
+    </div>
+  );
+}

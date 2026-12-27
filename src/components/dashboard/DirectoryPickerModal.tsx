@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { vfsService } from '../../lib/services/vfs.service';
 import { VFSNode } from '../../types';
 import { X, Folder, ChevronRight, ChevronDown } from 'lucide-react';
+import { usePreferences } from '../../lib/preferences';
 
 interface DirectoryPickerModalProps {
   isOpen: boolean;
@@ -11,6 +12,7 @@ interface DirectoryPickerModalProps {
 }
 
 export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: DirectoryPickerModalProps) {
+  const { t } = usePreferences();
   const [folders, setFolders] = useState<VFSNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
       <div className="bg-slate-900/90 border border-slate-800 text-slate-100 backdrop-blur-xl rounded-2xl w-full max-w-md shadow-2xl flex flex-col max-h-[80vh] animate-[scaleIn_0.2s_ease-out]">
         <div className="p-4 border-b border-slate-800 flex justify-between items-center">
           <h3 className="text-lg font-bold text-slate-100">{title}</h3>
-          <button onClick={onClose} aria-label="Close dialog" className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none">
+          <button onClick={onClose} aria-label={t('close')} className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -119,7 +121,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
                   {expandedFolders.has('root') ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
                 </div>
                 <Folder className={`w-4 h-4 ${selectedFolderId === 'root' || selectedFolderId === null ? 'text-indigo-400 fill-indigo-400/20' : 'text-slate-400 fill-slate-400/20'}`} />
-                <span className="text-sm font-medium">My Drive</span>
+                <span className="text-sm font-medium">{t('myDrive')}</span>
               </div>
               {expandedFolders.has('root') && renderTree('root', 1)}
             </div>
@@ -131,7 +133,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
             onClick={onClose}
             className="px-4 py-2 rounded-lg font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none text-sm"
           >
-            Cancel
+            {t('cancel')}
           </button>
           <button
             onClick={() => {
@@ -140,7 +142,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
             }}
             className="px-4 py-2 rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition-colors shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
           >
-            {title.includes('Move') ? 'Move Here' : 'Copy Here'}
+            {title === t('moveToTitle') ? t('moveTo') : t('makeCopy')}
           </button>
         </div>
       </div>

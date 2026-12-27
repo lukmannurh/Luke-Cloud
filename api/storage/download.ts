@@ -199,11 +199,22 @@ export default async function handler(req: any, res: any) {
   const supabase = supabaseAsCaller(req);
   const { data: node, error } = await supabase
     .from('vfs_nodes')
-    .select('id,user_id,name,size,is_folder,telegram_channel_id,raw_ref,mime_type')
+    .select('id,user_id,name,size,is_folder,is_deleted,telegram_channel_id,raw_ref,mime_type')
     .eq('id', nodeId)
     .maybeSingle();
   if (error) return json(res, 500, { error: 'Lookup failed' });
-  if (!node || node.is_folder) return json(res, 404, { error: 'File not found or not shared' });
+  if (!node || node.is_folder || node.is_deleted) return json(res, 404, { error: 'File not found or not shared' });
+
+  // A 0-byte file has no chunks. Access was already decided by RLS above.
+  if (Number(node.size || 0) === 0) {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', '0');
+    res.setHeader('X-Total-Size', '0');
+    res.setHeader('Content-Range', 'bytes 0-0/0');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.end();
+  }
 
   const totalSize = Number(node.size || 0);
   if (offset >= totalSize && totalSize > 0) return json(res, 416, { error: 'Offset beyond end of file' });

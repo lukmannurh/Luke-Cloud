@@ -2,7 +2,7 @@
   "name": "luke-cloud",
   "private": true,
   "version": "0.1.0",
-  "description": "Luke Cloud \u2014 personal cloud storage aggregator (files stored as Telegram documents, metadata in Supabase; not end-to-end encrypted)",
+  "description": "Private file storage PWA: files as Telegram documents, metadata in Supabase. Not end-to-end encrypted.",
   "type": "module",
   "scripts": {
     "dev": "vite --force",
@@ -48,5 +48,6 @@
     "typescript-eslint": "^8.77.0",
     "vite": "^6.0.0",
     "vitest": "^2.1.0"
-  }
+  },
+  "license": "MIT"
 }

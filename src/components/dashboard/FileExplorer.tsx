@@ -6,14 +6,18 @@ import { DirectoryPickerModal } from './DirectoryPickerModal';
 import { supabase } from '../../lib/services/supabaseClient';
 import { Skeleton } from '../ui/Skeleton';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { usePreferences } from '../../lib/preferences';
+import { PREVIEW_MAX_BYTES } from '../../lib/services/download.service';
 
+const TEXT_EXTS = ['txt', 'md', 'csv', 'json', 'log'];
 const isPreviewableFile = (filename: string, mimeType?: string) => {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'];
   const videoExts = ['mp4', 'webm', 'ogg', 'mkv', 'avi', 'mov'];
-  const pdfExts = ['pdf'];
-  return [...imageExts, ...videoExts, ...pdfExts].includes(ext);
+  return [...imageExts, ...videoExts, 'pdf', ...TEXT_EXTS].includes(ext);
 };
+const isTextFile = (filename: string) =>
+  TEXT_EXTS.includes(filename.split('.').pop()?.toLowerCase() || '');
 
 const getFileIconInfo = (filename: string) => {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
@@ -63,7 +67,7 @@ export function FileExplorer({
   highlightedNodeId = null,
   initialPreviewNodeId = null
 }: FileExplorerProps) {
-  
+  const { t, formatSize, formatDateShort } = usePreferences();
   const safeNodes = nodes || [];
 
   const [menuAlignment, setMenuAlignment] = useState<'top' | 'bottom'>('bottom');
@@ -117,9 +121,15 @@ export function FileExplorer({
     }
 
     let isMounted = true;
-    let timeoutId: any = null;
+    const timeoutId: any = null;
 
     if (!isPreviewableFile(previewNode.name, previewNode.mimeType)) {
+      setIsFetchingPreview(false);
+      setPreviewError(false);
+      setArchiveFiles([]);
+      return;
+    }
+    if (!isTextFile(previewNode.name) && (previewNode.size || 0) > PREVIEW_MAX_BYTES) {
       setIsFetchingPreview(false);
       setPreviewError(false);
       setArchiveFiles([]);
@@ -130,14 +140,7 @@ export function FileExplorer({
     setPreviewError(false);
     setArchiveFiles([]);
 
-    const ext = previewNode.name.split('.').pop()?.toLowerCase() || '';
-    const timeoutPromise = new Promise<string>((_, reject) => {
-      timeoutId = setTimeout(() => {
-        reject(new Error('Preview timed out after 7 seconds'));
-      }, 7000);
-    });
-    
-    Promise.race([onFetchPreviewUrl(previewNode), timeoutPromise])
+    Promise.resolve(onFetchPreviewUrl(previewNode))
       .then(async (url) => {
         if (timeoutId) clearTimeout(timeoutId);
 
@@ -169,7 +172,7 @@ export function FileExplorer({
   if (loading) {
     return (
       <>
-        <h1 className="sr-only">My Drive Loading</h1>
+        <h1 className="sr-only">{t('loadingFiles')}</h1>
         {isGridView ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 auto-rows-max w-full">
             {Array.from({ length: 12 }).map((_, i) => (
@@ -179,9 +182,9 @@ export function FileExplorer({
             ))}
           </div>
         ) : (
-          <div className="flex flex-col w-full border border-[#1e1e5a]/40 rounded-xl overflow-hidden bg-[#141432]">
+          <div className="flex flex-col w-full border border-border-subtle/40 rounded-xl overflow-hidden bg-surface-2">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="flex items-center p-4 border-b border-[#1e1e5a]/40">
+              <div key={i} className="flex items-center p-4 border-b border-border-subtle/40">
                 <Skeleton className="w-8 h-8 rounded-lg mr-4" />
                 <Skeleton className="h-5 w-1/3 rounded" />
               </div>
@@ -208,14 +211,14 @@ export function FileExplorer({
           // Handled by App.tsx drop zone if global, but we highlight the empty state
         }}
       >
-        <div className={`p-12 text-center border-2 border-dashed rounded-xl max-w-md w-full transition-colors ${dragOverFolderId === 'global_empty' ? 'border-indigo-500 bg-indigo-500/10' : 'border-[#1e1e5a]/60 bg-[#141432]'}`}>
-          <div className="w-16 h-16 rounded-full bg-[#1e1e5a]/40 flex items-center justify-center mx-auto mb-4">
+        <div className={`p-12 text-center border-2 border-dashed rounded-xl max-w-md w-full transition-colors ${dragOverFolderId === 'global_empty' ? 'border-indigo-500 bg-indigo-500/10' : 'border-border-subtle/60 bg-surface-2'}`}>
+          <div className="w-16 h-16 rounded-full bg-surface-3/40 flex items-center justify-center mx-auto mb-4">
             <svg className="w-8 h-8 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
             </svg>
           </div>
-          <h2 className="text-lg font-semibold text-zinc-200 mb-2">This folder is empty</h2>
-          <p className="text-sm text-zinc-400">Upload files or drag them here.</p>
+          <h2 className="text-lg font-semibold text-zinc-200 mb-2">{t('emptyFolder')}</h2>
+          <p className="text-sm text-zinc-400">{t('emptyFolderHint')}</p>
         </div>
       </div>
     );
@@ -223,21 +226,6 @@ export function FileExplorer({
 
   const folders = nodes.filter(e => e.type === 'folder');
   const files = nodes.filter(e => e.type === 'file');
-  const formatSize = (bytes: number | string | undefined | null) => {
-    if (bytes === undefined || bytes === null) return '0 B';
-    bytes = Number(bytes);
-    if (isNaN(bytes) || bytes === 0) return '0 B';
-    const k = 1024;
-    
-    // Explicit dynamic MB to GB formatting rule
-    if (bytes >= 1000 * 1024 * 1024) {
-      return parseFloat((bytes / Math.pow(1024, 3)).toFixed(2)) + ' GB';
-    }
-
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
 
 
 
@@ -252,8 +240,8 @@ export function FileExplorer({
           <DropdownMenu.Trigger asChild onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
             <button
               data-testid={`context-menu-${node.name}`}
-              aria-label={`Context Menu for ${node.name}`}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-[#1e1e5a]/40 rounded-lg transition-colors focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+              aria-label={`${t('details')}: ${node.name}`}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-surface-3/40 rounded-lg transition-colors focus:ring-2 focus:ring-indigo-500 focus:outline-none"
             >
               <MoreVertical className="w-5 h-5" />
             </button>
@@ -270,29 +258,29 @@ export function FileExplorer({
             >
               <DropdownMenu.Item 
                 onClick={(e) => { e.stopPropagation(); setDownloadConfirmNode(node); }}
-                className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 hover:text-indigo-400 transition-colors flex items-center gap-2 cursor-pointer outline-none"
+                className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 hover:text-indigo-400 transition-colors flex items-center gap-2 cursor-pointer outline-none"
               >
-                <Download className="w-4 h-4" /> Download
+                <Download className="w-4 h-4" /> {t('download')}
               </DropdownMenu.Item>
               <DropdownMenu.Item 
                 onClick={(e) => { e.stopPropagation(); setPickerModalNode({ node, type: 'copy' }); }}
-                className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-[#1e1e5a]/40 cursor-pointer outline-none"
+                className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-border-subtle/40 cursor-pointer outline-none"
               >
-                <Copy className="w-4 h-4" /> Make a copy
+                <Copy className="w-4 h-4" /> {t('makeCopy')}
               </DropdownMenu.Item>
               {!isRoot && (
                 <>
                   <DropdownMenu.Item 
                     onClick={(e) => { e.stopPropagation(); setPickerModalNode({ node, type: 'move' }); }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
+                    className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
                   >
-                    <Folder className="w-4 h-4" /> Move to
+                    <Folder className="w-4 h-4" /> {t('moveTo')}
                   </DropdownMenu.Item>
                   <DropdownMenu.Item 
                     onClick={(e) => { e.stopPropagation(); setRenameInput(node.name); setRenameNode(node); }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-[#1e1e5a]/40 cursor-pointer outline-none"
+                    className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-border-subtle/40 cursor-pointer outline-none"
                   >
-                    <Edit2 className="w-4 h-4" /> Rename
+                    <Edit2 className="w-4 h-4" /> {t('rename')}
                   </DropdownMenu.Item>
                 </>
               )}
@@ -304,16 +292,16 @@ export function FileExplorer({
                     if (error) throw error;
                     const link = window.location.origin + '/share/' + btoa(node.id);
                     await navigator.clipboard.writeText(link);
-                    setToastMessage('Public link copied. Anyone with this link can open it.');
+                    setToastMessage(t('publicLinkCopied'));
                   } catch(err) {
                     console.error('Failed to create share link', err);
-                    setToastMessage('Failed to create share link. Try again.');
+                    setToastMessage(t('shareLinkFailed'));
                   }
                   setTimeout(() => setToastMessage(null), 3000);
                 }}
-                className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
+                className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
               >
-                <Link className="w-4 h-4" /> {node.isShared ? 'Copy public link' : 'Share link'}
+                <Link className="w-4 h-4" /> {node.isShared ? t('copyPublicLink') : t('shareLink')}
               </DropdownMenu.Item>
               {node.isShared && (
                 <DropdownMenu.Item
@@ -322,30 +310,30 @@ export function FileExplorer({
                     try {
                       const { error } = await supabase.from('vfs_nodes').update({ is_shared: false }).eq('id', node.id);
                       if (error) throw error;
-                      setToastMessage('Sharing stopped. The public link no longer works.');
+                      setToastMessage(t('sharingStopped'));
                     } catch (err) {
                       console.error('Failed to stop sharing', err);
-                      setToastMessage('Failed to stop sharing. Try again.');
+                      setToastMessage(t('stopSharingFailed'));
                     }
                     setTimeout(() => setToastMessage(null), 3000);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
+                  className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
                 >
-                  <Link className="w-4 h-4" /> Stop sharing
+                  <Link className="w-4 h-4" /> {t('stopSharing')}
                 </DropdownMenu.Item>
               )}
               <DropdownMenu.Item 
                 onClick={(e) => { e.stopPropagation(); setInfoNode(node); }}
-                className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-[#1e1e5a]/40 cursor-pointer outline-none"
+                className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-border-subtle/40 cursor-pointer outline-none"
               >
-                <Info className="w-4 h-4" /> Details
+                <Info className="w-4 h-4" /> {t('details')}
               </DropdownMenu.Item>
               {!isRoot && (
                 <DropdownMenu.Item 
                   onClick={(e) => { e.stopPropagation(); onDeleteNode(node); }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-rose-500/10 text-rose-400 transition-colors flex items-center gap-2 border-t border-[#1e1e5a]/40 cursor-pointer outline-none"
+                  className="w-full text-left px-4 py-2.5 hover:bg-rose-500/10 text-rose-400 transition-colors flex items-center gap-2 border-t border-border-subtle/40 cursor-pointer outline-none"
                 >
-                  <X className="w-4 h-4" /> Delete
+                  <X className="w-4 h-4" /> {t('delete')}
                 </DropdownMenu.Item>
               )}
             </DropdownMenu.Content>
@@ -357,7 +345,7 @@ export function FileExplorer({
 
   return (
     <>
-      <h1 className="sr-only">My Drive</h1>
+      <h1 className="sr-only">{t('myDrive')}</h1>
       {isGridView ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 auto-rows-max w-full">
           {folders.map(folder => (
@@ -377,9 +365,9 @@ export function FileExplorer({
                 }
               }}
             >
-              <Card hoverable className={`h-full flex flex-col p-4 bg-[#141432] hover:bg-[#1a1a40] cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === folder.id ? 'border-2 border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : dragOverFolderId === folder.id ? 'border-2 border-indigo-500 ' : 'border border-[#1e1e5a]/40'}`}>
+              <Card hoverable className={`h-full flex flex-col p-4 bg-surface-2 hover:bg-surface-hover cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === folder.id ? 'border-2 border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : dragOverFolderId === folder.id ? 'border-2 border-indigo-500 ' : 'border border-border-subtle/40'}`}>
                 <div className="flex justify-between items-start mb-3">
-                  <div className="flex items-center justify-center p-2 bg-[#0a0a1a]/60 rounded-lg border border-[#1e1e5a]/40">
+                  <div className="flex items-center justify-center p-2 bg-base/60 rounded-lg border border-border-subtle/40">
                     <Folder className="w-8 h-8 text-zinc-400 fill-zinc-500/20" />
                   </div>
                   {renderContextMenu(folder)}
@@ -392,7 +380,6 @@ export function FileExplorer({
           ))}
           
           {files.map(file => {
-            const provider = file.storageRef?.provider || file.rawRef?.provider || 'google_drive';
             const { icon } = getFileIconInfo(file.name);
             return (
               <div
@@ -404,9 +391,9 @@ export function FileExplorer({
                   e.dataTransfer.setData("text/plain", file.id);
                 }}
               >
-                <Card hoverable className={`h-full flex flex-col p-4 bg-[#141432] hover:bg-[#1a1a40] border cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === file.id ? 'border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : 'border-[#1e1e5a]/40'}`}>
+                <Card hoverable className={`h-full flex flex-col p-4 bg-surface-2 hover:bg-surface-hover border cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === file.id ? 'border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : 'border-border-subtle/40'}`}>
                   <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center justify-center p-2 bg-[#0a0a1a]/60 rounded-lg border border-[#1e1e5a]/40">
+                    <div className="flex items-center justify-center p-2 bg-base/60 rounded-lg border border-border-subtle/40">
                       {icon}
                     </div>
                     <div className="flex items-center gap-2">
@@ -425,19 +412,19 @@ export function FileExplorer({
           })}
         </div>
       ) : (
-        <div className="flex flex-col w-full border border-[#1e1e5a]/40 rounded-xl overflow-hidden bg-[#141432]">
-          <div className="grid grid-cols-12 gap-4 p-4 border-b border-[#1e1e5a]/40 bg-[#0a0a1a]/60 text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-            <div className="col-span-6 md:col-span-7">Name</div>
-            <div className="col-span-3 md:col-span-2 text-right">File Size</div>
-            <div className="col-span-3 md:col-span-2 hidden md:block text-right">Last Modified</div>
+        <div className="flex flex-col w-full border border-border-subtle/40 rounded-xl overflow-hidden bg-surface-2">
+          <div className="grid grid-cols-12 gap-4 p-4 border-b border-border-subtle/40 bg-base/60 text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+            <div className="col-span-6 md:col-span-7">{t('name')}</div>
+            <div className="col-span-3 md:col-span-2 text-right">{t('size')}</div>
+            <div className="col-span-3 md:col-span-2 hidden md:block text-right">{t('modified')}</div>
             <div className="col-span-3 md:col-span-1 flex justify-end"></div>
           </div>
-          <div className="divide-y divide-[#1e1e5a]/40">
+          <div className="divide-y divide-border-subtle/40">
             {folders.map(folder => (
               <div
                 key={folder.id}
                 onClick={() => onNavigateFolder(folder.id)}
-                className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === folder.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-[#1a1a40]'}`}
+                className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === folder.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
                 onDragOver={(e) => e.preventDefault()}
                 onDragEnter={() => setDragOverFolderId(folder.id)}
                 onDragLeave={() => setDragOverFolderId(null)}
@@ -451,13 +438,13 @@ export function FileExplorer({
                 }}
               >
                 <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden">
-                  <div className={`flex items-center justify-center p-1.5 rounded-lg shrink-0 ${dragOverFolderId === folder.id ? 'bg-indigo-500/20' : 'bg-[#0a0a1a]/60 border border-[#1e1e5a]/40'}`}>
+                  <div className={`flex items-center justify-center p-1.5 rounded-lg shrink-0 ${dragOverFolderId === folder.id ? 'bg-indigo-500/20' : 'bg-base/60 border border-border-subtle/40'}`}>
                     <Folder className={`w-5 h-5 ${dragOverFolderId === folder.id ? 'text-indigo-400' : 'text-zinc-400 fill-zinc-500/20'}`} />
                   </div>
                   <span className="font-medium text-zinc-200 truncate text-sm" title={folder.name}>{folder.name}</span>
                 </div>
                 <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{folder.size ? formatSize(folder.size) : '--'}</div>
-                <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{folder.modifiedAt ? new Date(folder.modifiedAt).toLocaleDateString() : '--'}</div>
+                <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{folder.modifiedAt ? formatDateShort(folder.modifiedAt) : '--'}</div>
                 <div className="col-span-3 md:col-span-1 flex justify-end shrink-0 relative">{renderContextMenu(folder)}</div>
               </div>
             ))}
@@ -468,20 +455,20 @@ export function FileExplorer({
                 <div
                   key={file.id}
                   onClick={() => setPreviewNode(file)}
-                  className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === file.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-[#1a1a40]'}`}
+                  className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === file.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
                   draggable={true}
                   onDragStart={(e) => {
                     e.dataTransfer.setData("text/plain", file.id);
                   }}
                 >
                   <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden">
-                    <div className="flex items-center justify-center p-1.5 bg-[#0a0a1a]/60 border border-[#1e1e5a]/40 rounded-lg shrink-0">
+                    <div className="flex items-center justify-center p-1.5 bg-base/60 border border-border-subtle/40 rounded-lg shrink-0">
                       {icon && <span className="[&>svg]:w-5 [&>svg]:h-5">{icon}</span>}
                     </div>
                     <span className="font-medium text-zinc-200 truncate text-sm" title={file.name}>{file.name}</span>
                   </div>
                   <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{formatSize(file.size || 0)}</div>
-                  <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{file.modifiedAt ? new Date(file.modifiedAt).toLocaleDateString() : '--'}</div>
+                  <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{file.modifiedAt ? formatDateShort(file.modifiedAt) : '--'}</div>
                   <div className="col-span-3 md:col-span-1 flex justify-end shrink-0 relative">{renderContextMenu(file)}</div>
                 </div>
               );
@@ -490,12 +477,12 @@ export function FileExplorer({
         </div>
       )}
 
-      {/* Google Drive-Style Preview Modal */}
+      {/* Preview modal */}
       {previewNode && (
-        <div className="fixed inset-0 z-50 bg-[#0a0a1a]/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#141432] rounded-2xl w-full max-w-4xl shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] max-h-[90vh] ring-1 ring-white/5 border border-[#1e1e5a]/40">
+        <div className="fixed inset-0 z-50 bg-base/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface-2 rounded-2xl w-full max-w-4xl shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] max-h-[90vh] ring-1 ring-overlay/5 border border-border-subtle/40">
             {/* Header & Toolbar */}
-            <div className="flex justify-between items-center mb-6 pb-4 border-b border-[#1e1e5a]/40 shrink-0">
+            <div className="flex justify-between items-center mb-6 pb-4 border-b border-border-subtle/40 shrink-0">
               <div className="flex items-center gap-3 overflow-hidden">
                 <span className="text-3xl shrink-0"></span>
                 <div className="truncate">
@@ -511,11 +498,11 @@ export function FileExplorer({
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                   </svg>
-                  Download
+                  {t('download')}
                 </button>
                 <button
                   onClick={() => setPreviewNode(null)}
-                  className="text-zinc-400 hover:text-zinc-200 p-2 rounded-full hover:bg-[#1e1e5a]/40 transition-colors focus:outline-none"
+                  className="text-zinc-400 hover:text-zinc-200 p-2 rounded-full hover:bg-surface-3/40 transition-colors focus:outline-none"
                 >
                   <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -525,21 +512,23 @@ export function FileExplorer({
             </div>
 
             {/* Content Section */}
-            <div className="flex-1 overflow-y-auto bg-[#0a0a1a]/40 rounded-xl border border-[#1e1e5a]/40 flex flex-col relative min-h-[400px]">
-              {!isPreviewableFile(previewNode.name, previewNode.mimeType) ? (
+            <div className="flex-1 overflow-y-auto bg-base/40 rounded-xl border border-border-subtle/40 flex flex-col relative min-h-[400px]">
+              {!isPreviewableFile(previewNode.name, previewNode.mimeType) || (!isTextFile(previewNode.name) && (previewNode.size || 0) > PREVIEW_MAX_BYTES) ? (
                 <div className="m-auto text-center p-8 flex flex-col items-center justify-center max-w-lg">
                   <div className="w-20 h-20 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-indigo-500/5">
                     <File className="w-10 h-10 text-indigo-400" />
                   </div>
-                  <h4 className="text-xl font-bold text-slate-100 mb-2">Preview Not Available</h4>
+                  <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewUnavailable')}</h4>
                   <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                    Preview is only supported for Images, Videos, and PDF documents. Download this file to view its contents.
+                    {(previewNode.size || 0) > PREVIEW_MAX_BYTES && isPreviewableFile(previewNode.name, previewNode.mimeType)
+                      ? t('previewTooLarge', { size: formatSize(previewNode.size || 0), limit: formatSize(PREVIEW_MAX_BYTES) })
+                      : t('previewTypes', { limit: formatSize(PREVIEW_MAX_BYTES) })}
                   </p>
                   <button
                     onClick={() => setDownloadConfirmNode(previewNode)}
                     className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    <Download className="w-4 h-4" /> Download File
+                    <Download className="w-4 h-4" /> {t('downloadFile')}
                   </button>
                 </div>
               ) : isFetchingPreview ? (
@@ -551,7 +540,7 @@ export function FileExplorer({
                   <div className="relative z-10 flex items-center gap-3 bg-slate-950/80 border border-slate-800 px-5 py-3 rounded-full backdrop-blur-md shadow-2xl">
                     <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
                     <span className="text-sm font-medium text-slate-200 tracking-wide">
-                      Loading preview...
+                      {t('loadingPreview')}
                     </span>
                   </div>
                 </div>
@@ -560,16 +549,16 @@ export function FileExplorer({
                   <div className="w-20 h-20 bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-rose-500/5">
                     <AlertTriangle className="w-10 h-10 text-rose-400" />
                   </div>
-                  <h4 className="text-xl font-bold text-slate-100 mb-2">Preview failed</h4>
+                  <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewFailed')}</h4>
                   <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                    The preview did not load within 7 seconds. The file may be incomplete, or your connection dropped.
+                    {t('previewFailedHint')}
                   </p>
                   <div className="flex items-center justify-center gap-3 w-full max-w-xs">
                     <button
                       onClick={() => setDownloadConfirmNode(previewNode)}
                       className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      <Download className="w-4 h-4" /> Download
+                      <Download className="w-4 h-4" /> {t('download')}
                     </button>
                     <button
                       onClick={() => {
@@ -579,7 +568,7 @@ export function FileExplorer({
                       }}
                       className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 px-5 py-2.5 rounded-xl font-semibold border border-slate-700 transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-600"
                     >
-                      <RefreshCw className="w-4 h-4" /> Retry Preview
+                      <RefreshCw className="w-4 h-4" /> {t('retry')}
                     </button>
                   </div>
                 </div>
@@ -618,6 +607,14 @@ export function FileExplorer({
                     );
                   }
 
+                  if (isTextFile(previewNode.name)) {
+                    return (
+                      <div className="w-full h-full p-2 bg-surface-2 rounded-xl overflow-hidden min-h-[400px]">
+                        <iframe src={previewUrl} className="w-full h-[75vh] rounded-lg border-0 bg-surface-2" title={previewNode.name} />
+                      </div>
+                    );
+                  }
+
                   if (isPdf) {
                     return (
                       <div className="w-full h-full p-2 flex items-center justify-center bg-slate-950 rounded-xl overflow-hidden min-h-[400px]">
@@ -636,15 +633,15 @@ export function FileExplorer({
                       <div className="w-20 h-20 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-indigo-500/5">
                         <File className="w-10 h-10 text-indigo-400" />
                       </div>
-                      <h4 className="text-xl font-bold text-slate-100 mb-2">Preview Not Available</h4>
+                      <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewUnavailable')}</h4>
                       <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                        Preview is only supported for Images, Videos, and PDF documents. Download this file to view its contents.
+                        {t('previewTypes', { limit: formatSize(PREVIEW_MAX_BYTES) })}
                       </p>
                       <button
                         onClick={() => setDownloadConfirmNode(previewNode)}
                         className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       >
-                        <Download className="w-4 h-4" /> Download File
+                        <Download className="w-4 h-4" /> {t('downloadFile')}
                       </button>
                     </div>
                   );
@@ -657,26 +654,27 @@ export function FileExplorer({
       
       {/* Download Confirmation Interceptor */}
       {downloadConfirmNode && (
-        <div className="fixed inset-0 z-[60] bg-[#0a0a1a]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#141432] rounded-2xl w-full max-w-md shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] ring-1 ring-white/5 border border-[#1e1e5a]/40">
+        <div className="fixed inset-0 z-[60] bg-base/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface-2 rounded-2xl w-full max-w-md shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] ring-1 ring-overlay/5 border border-border-subtle/40">
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-indigo-500/10 text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4">
                 <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                 </svg>
               </div>
-              <h3 className="text-xl font-bold text-zinc-100 mb-2">Download file</h3>
-              <p className="text-sm text-zinc-300">
-                Download <br/><span className="font-semibold text-zinc-200">{downloadConfirmNode.name}</span>?
+              <h3 className="text-xl font-bold text-zinc-100 mb-2">{t('downloadFile')}</h3>
+              <p className="text-sm text-zinc-300 break-all">
+                {t('downloadQuestion', { name: downloadConfirmNode.name })}
+                <span className="block text-zinc-400 mt-1">{formatSize(downloadConfirmNode.size || 0)}</span>
               </p>
             </div>
             
             <div className="flex gap-3 w-full mt-2">
               <button
                 onClick={() => setDownloadConfirmNode(null)}
-                className="flex-1 px-4 py-2.5 rounded-lg font-medium text-zinc-300 bg-[#1e1e5a]/40 hover:bg-[#1e1e5a]/60 transition-colors"
+                className="flex-1 px-4 py-2.5 rounded-lg font-medium text-zinc-300 bg-surface-3/40 hover:bg-surface-3/60 transition-colors"
               >
-                Cancel
+                {t('cancel')}
               </button>
               <button
                 onClick={() => {
@@ -686,26 +684,26 @@ export function FileExplorer({
                 }}
                 className="flex-1 px-4 py-2.5 rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm hover:shadow transition-all"
               >
-                Proceed
+                {t('proceed')}
               </button>
             </div>
           </div>
         </div>
       )}
-      {/* Detail / Info Sidebar - Google Drive Style */}
+      {/* Details panel */}
       {infoNode && (
         <>
-          <div className="fixed inset-0 z-[60] bg-[#0a0a1a]/40 backdrop-blur-sm transition-opacity" onClick={() => setInfoNode(null)}></div>
-          <div className="fixed inset-y-0 right-0 z-[70] w-full max-w-sm bg-[#141432] shadow-2xl border-l border-[#1e1e5a]/40 transform transition-transform duration-200 ease-in-out translate-x-0 flex flex-col">
-            <div className="p-4 border-b border-[#1e1e5a]/40 flex items-center justify-between">
-              <h3 className="font-medium text-zinc-100 text-lg">Details</h3>
-              <button onClick={() => setInfoNode(null)} className="p-2 text-zinc-400 hover:bg-[#1e1e5a]/40 rounded-full transition-colors">
+          <div className="fixed inset-0 z-[60] bg-base/40 backdrop-blur-sm transition-opacity" onClick={() => setInfoNode(null)}></div>
+          <div className="fixed inset-y-0 right-0 z-[70] w-full max-w-sm bg-surface-2 shadow-2xl border-l border-border-subtle/40 transform transition-transform duration-200 ease-in-out translate-x-0 flex flex-col">
+            <div className="p-4 border-b border-border-subtle/40 flex items-center justify-between">
+              <h3 className="font-medium text-zinc-100 text-lg">{t('details')}</h3>
+              <button onClick={() => setInfoNode(null)} className="p-2 text-zinc-400 hover:bg-surface-3/40 rounded-full transition-colors">
                 <X className="w-5 h-5" />
               </button>
             </div>
             
             <div className="p-0 flex-1 overflow-y-auto">
-              <div className="flex flex-col items-center justify-center p-8 bg-[#0a0a1a]/40 border-b border-[#1e1e5a]/40">
+              <div className="flex flex-col items-center justify-center p-8 bg-base/40 border-b border-border-subtle/40">
                 <div className="w-16 h-16 flex items-center justify-center mb-4">
                   {getFileIconInfo(infoNode.name).icon}
                 </div>
@@ -713,39 +711,39 @@ export function FileExplorer({
               </div>
 
               <div className="p-6 space-y-5">
-                <h5 className="font-medium text-zinc-200 mb-2">Properties</h5>
+                <h5 className="font-medium text-zinc-200 mb-2">{t('details')}</h5>
                 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Type</label>
-                  <div className="text-sm text-zinc-300">{infoNode.type === 'folder' ? 'Folder' : (infoNode.mimeType || 'File')}</div>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('type')}</label>
+                  <div className="text-sm text-zinc-300">{infoNode.type === 'folder' ? t('folder') : (infoNode.mimeType || t('file'))}</div>
                 </div>
 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Size</label>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('size')}</label>
                   <div className="text-sm text-zinc-300">{infoNode.size ? formatSize(infoNode.size) : '—'}</div>
                 </div>
 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Location</label>
-                  <div className="text-sm text-zinc-300">{infoNode.path.replace(`/${infoNode.name}`, '') || 'My Drive'}</div>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('location')}</label>
+                  <div className="text-sm text-zinc-300">{infoNode.path.replace(`/${infoNode.name}`, '') || t('myDrive')}</div>
                 </div>
 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Owner</label>
-                  <div className="text-sm text-zinc-300">me</div>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('owner')}</label>
+                  <div className="text-sm text-zinc-300">{t('me')}</div>
                 </div>
 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Created</label>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('created')}</label>
                   <div className="text-sm text-zinc-300">
-                    {new Date(infoNode.createdAt || 0).toLocaleString()}
+                    {formatDateShort(infoNode.createdAt)}
                   </div>
                 </div>
                 
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-0.5">Modified</label>
+                  <label className="text-xs text-zinc-400 block mb-0.5">{t('modified')}</label>
                   <div className="text-sm text-zinc-300">
-                    {new Date(infoNode.modifiedAt || 0).toLocaleString()}
+                    {formatDateShort(infoNode.modifiedAt)}
                   </div>
                 </div>
               </div>
@@ -758,14 +756,14 @@ export function FileExplorer({
       {renameNode && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-slate-900/90 rounded-2xl w-full max-w-sm shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] border border-slate-800 text-slate-100 backdrop-blur-xl">
-            <h3 className="text-lg font-bold text-slate-100 mb-4">Rename</h3>
-            <label htmlFor="rename-input" className="sr-only">New Name</label>
+            <h3 className="text-lg font-bold text-slate-100 mb-4">{t('rename')}</h3>
+            <label htmlFor="rename-input" className="sr-only">{t('name')}</label>
             <input 
               id="rename-input"
               type="text" 
               value={renameInput}
               onChange={(e) => setRenameInput(e.target.value)}
-              aria-label="New Name"
+              aria-label={t('name')}
               className="w-full px-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-lg text-slate-100 placeholder-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all mb-6 font-medium"
               autoFocus
               onKeyDown={(e) => {
@@ -781,7 +779,7 @@ export function FileExplorer({
                 onClick={() => setRenameNode(null)}
                 className="px-4 py-2 text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all focus:ring-2 focus:ring-slate-600 focus:outline-none"
               >
-                Cancel
+                {t('cancel')}
               </button>
               <button
                 type="button"
@@ -791,7 +789,7 @@ export function FileExplorer({
                 }}
                 className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               >
-                OK
+                {t('save')}
               </button>
             </div>
           </div>
@@ -803,16 +801,6 @@ export function FileExplorer({
         <div className="fixed bottom-6 left-6 z-[70] bg-slate-800 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-3 animate-[slideUp_0.3s_ease-out]">
           <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
           <span className="text-sm font-medium">{toastMessage}</span>
-          {toastMessage.startsWith('Deleted') && (
-            <button 
-              onClick={() => {
-                if ((window as any).__lastUndo) (window as any).__lastUndo();
-              }}
-              className="ml-4 text-xs font-bold text-blue-400 hover:text-blue-300 uppercase tracking-wider underline underline-offset-2"
-            >
-              Undo
-            </button>
-          )}
         </div>
       )}
 
@@ -820,7 +808,7 @@ export function FileExplorer({
       <DirectoryPickerModal 
         isOpen={pickerModalNode !== null}
         onClose={() => setPickerModalNode(null)}
-        title={pickerModalNode?.type === 'copy' ? 'Copy to...' : 'Move to...'}
+        title={pickerModalNode?.type === 'copy' ? t('copyTo') : t('moveToTitle')}
         onConfirm={(targetFolderId) => {
           if (pickerModalNode) {
             if (pickerModalNode.type === 'copy') {

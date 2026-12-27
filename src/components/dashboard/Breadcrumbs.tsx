@@ -1,4 +1,5 @@
 import { Home } from 'lucide-react';
+import { usePreferences } from '../../lib/preferences';
 
 export interface BreadcrumbItem {
   id: string;
@@ -12,6 +13,7 @@ export function Breadcrumbs({
   path: BreadcrumbItem[];
   onNavigate: (id: string) => void;
 }) {
+  const { t } = usePreferences();
   return (
     <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap pl-1">
       {path.map((item, index) => (
@@ -24,11 +26,11 @@ export function Breadcrumbs({
           <button
             onClick={() => onNavigate(item.id)}
             className={`text-sm flex items-center gap-1.5 transition-colors px-2 py-1 rounded-md ${
-              index === path.length - 1 ? 'text-slate-200 font-semibold' : 'text-slate-400/80 hover:bg-[#1e1e5a]/40 font-medium'
+              index === path.length - 1 ? 'text-slate-200 font-semibold' : 'text-slate-400/80 hover:bg-surface-3/40 font-medium'
             }`}
           >
             {index === 0 && <Home className="w-4 h-4" />}
-            {index !== 0 ? item.name : 'Home'}
+            {index !== 0 ? item.name : t('myDrive')}
           </button>
         </div>
       ))}

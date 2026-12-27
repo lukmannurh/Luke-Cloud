@@ -70,7 +70,7 @@ export default async function handler(req: any, res: any) {
   }
   if (!ok) {
     return json(res, 200, {
-      error: { http_code: 403, message: 'Luke Cloud is invite-only. Ask the owner for a one-time invite code.' },
+      error: { http_code: 403, message: 'This account is not registered. Create an account with a one-time invite code, a username, and a password. Google sign-in is only for registered accounts.' },
     });
   }
   return json(res, 200, {});

@@ -1,5 +1,5 @@
 /**
- * POST /api/storage/delete — owner-only file deletion.
+ * POST /api/storage/delete — owner-only permanent deletion from Trash.
  * Deletes the Telegram chunk messages server-side, then the VFS row
  * (RLS as caller). raw_ref is client-writable, so a chunk message is
  * only deleted when authorized for the owner: storage-channel allowlist
@@ -27,11 +27,14 @@ export default async function handler(req: any, res: any) {
   const supabase = supabaseAsCaller(req);
   const { data: node, error } = await supabase
     .from('vfs_nodes')
-    .select('id,user_id,is_folder,telegram_channel_id,raw_ref')
+    .select('id,user_id,is_folder,is_deleted,telegram_channel_id,raw_ref')
     .eq('id', nodeId)
     .maybeSingle();
   if (error) return json(res, 500, { error: 'Lookup failed' });
   if (!node || node.user_id !== user.id) return json(res, 404, { error: 'File not found' });
+  // Permanent deletion is only possible from Trash (soft delete first),
+  // so a stray call can never destroy a live file.
+  if (!node.is_deleted) return json(res, 409, { error: 'Move the file to Trash before deleting it permanently' });
 
   const { data: regRows, error: regError } = await supabase.rpc('storage_chunks_for_node', {
     p_node_id: nodeId,

@@ -14,7 +14,7 @@ export function Button({ className = '', variant = 'default', ref, ...props }: B
   } else if (variant === 'destructive') {
     baseClass += ' bg-rose-600 text-white hover:bg-rose-700 focus:ring-rose-500 shadow-sm';
   } else {
-    baseClass += ' bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-500 shadow-sm';
+    baseClass += ' bg-surface-2 text-zinc-200 border border-border-subtle hover:bg-surface-hover focus:ring-indigo-500 shadow-sm';
   }
 
   return (
