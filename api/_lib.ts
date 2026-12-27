@@ -3,6 +3,7 @@
  * Secrets are read from process.env here and never reach the browser bundle.
  */
 import { createClient } from '@supabase/supabase-js';
+import { createHmac, createHash, timingSafeEqual } from 'crypto';
 
 export const ALLOWED_ORIGINS = [
   'https://lukman-cloud.vercel.app',
@@ -18,7 +19,7 @@ export function applyCors(req: any, res: any): boolean {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type, X-Node-Id');
   res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt, Content-Range, X-Total-Size');
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -91,27 +92,22 @@ export function clientIp(req: any): string {
   return fwd.split(',')[0].trim() || 'unknown';
 }
 
-/** Bot tokens, server-side only. Legacy VITE_-prefixed names are read here
- *  (in api/) so existing Vercel env keeps working; they must be rotated and
- *  renamed to TELEGRAM_BOT_TOKEN_* without the VITE_ prefix. */
+/** Bot tokens, server-side only (TELEGRAM_BOT_TOKEN_* env, no VITE_
+ *  prefix: a VITE_ variable would be embedded in the browser bundle). */
 export function botTokens(): string[] {
   const names = [
     'TELEGRAM_BOT_TOKEN', 'TELEGRAM_BOT_TOKEN_P',
     'TELEGRAM_BOT_TOKEN_W1', 'TELEGRAM_BOT_TOKEN_W2', 'TELEGRAM_BOT_TOKEN_W3',
     'TELEGRAM_BOT_TOKEN_W4', 'TELEGRAM_BOT_TOKEN_W5',
     'VERCEL_TELEGRAM_BOT_TOKEN',
-    'VITE_TELEGRAM_BOT_TOKEN', 'VITE_TELEGRAM_BOT_TOKEN_P',
-    'VITE_TELEGRAM_BOT_TOKEN_W1', 'VITE_TELEGRAM_BOT_TOKEN_W2',
-    'VITE_TELEGRAM_BOT_TOKEN_W3', 'VITE_TELEGRAM_BOT_TOKEN_W4',
-    'VITE_TELEGRAM_BOT_TOKEN_W5',
   ];
   return [...new Set(names.map((n) => process.env[n]?.trim()).filter(Boolean) as string[])];
 }
 
 export function telegramApiCreds(): { apiId: number; apiHash: string } {
   return {
-    apiId: Number(env('TELEGRAM_API_ID', 'VITE_TELEGRAM_API_ID')) || 0,
-    apiHash: env('TELEGRAM_API_HASH', 'VITE_TELEGRAM_API_HASH'),
+    apiId: Number(env('TELEGRAM_API_ID')) || 0,
+    apiHash: env('TELEGRAM_API_HASH'),
   };
 }
 
@@ -122,7 +118,7 @@ export function telegramApiCreds(): { apiId: number; apiHash: string } {
  * when set, else the known group IDs. Never exposed to the browser.
  */
 function channelEnv(name: string, fallback: string): string {
-  return process.env[name] || process.env[`VITE_${name}`] || fallback;
+  return process.env[name] || fallback;
 }
 export const CHANNELS = {
   docs: channelEnv('TG_CHANNEL_DOC', '-1004398954359'),
@@ -134,6 +130,8 @@ export const CHANNELS = {
 export const FALLBACK_CHANNEL = CHANNELS.fallback;
 export const ADMIN_CHANNEL = '-1004405764561';
 export const KNOWN_CHANNELS = new Set([...Object.values(CHANNELS), ADMIN_CHANNEL]);
+/** The five storage channels; chunk download/delete never leave these. */
+export const STORAGE_CHANNELS = new Set(Object.values(CHANNELS));
 
 const EXT_CATEGORY: Record<string, keyof typeof CHANNELS> = {};
 for (const e of ['pdf','doc','docx','txt','md','rtf','odt','xls','xlsx','csv','ppt','pptx','odp','ods','epub','mobi','tex','log','json','xml','html','htm','yaml','yml','toml','ini','cfg']) EXT_CATEGORY[e] = 'docs';
@@ -172,4 +170,110 @@ export async function readJson(req: any): Promise<any> {
   const buf = await readBody(req, 64 * 1024);
   if (!buf.length) return {};
   try { return JSON.parse(buf.toString('utf8')); } catch { return {}; }
+}
+
+/**
+ * Chunk reference signing (2026-12-27 audit fix).
+ * raw_ref is client-writable, so a chunk reference alone proves nothing.
+ * At upload the server HMAC-signs (userId, channelId, messageId, fileId,
+ * partIndex); download/delete only serve a chunk whose signature verifies
+ * for the node owner, or that is in the storage_chunks registry for that
+ * node (legacy backfill, or an upload row carrying a valid signature).
+ * The signing key derives from a server-only secret: CHUNK_SIGNING_SECRET
+ * when set, else the primary bot token. Rotating that token invalidates
+ * signatures, but registry rows remain and can be re-trusted by marking
+ * them source='backfill' after checking node ownership in SQL.
+ */
+function chunkSigningKey(): Buffer | null {
+  const secret =
+    process.env.CHUNK_SIGNING_SECRET?.trim() ||
+    process.env.TELEGRAM_BOT_TOKEN_P?.trim() ||
+    process.env.TELEGRAM_BOT_TOKEN?.trim() ||
+    botTokens()[0] ||
+    '';
+  if (!secret) return null;
+  return createHash('sha256').update(`luke-cloud-chunk-signing-v1:${secret}`).digest();
+}
+
+export interface ChunkIdentity {
+  channelId: string;
+  messageId?: number | null;
+  fileId?: string | null;
+  partIndex: number;
+}
+
+function chunkPayload(userId: string, chunk: ChunkIdentity): string {
+  return [
+    'v1',
+    userId,
+    formatBotChatId(String(chunk.channelId || '')),
+    chunk.messageId ? String(Math.trunc(Number(chunk.messageId))) : '',
+    chunk.fileId || '',
+    String(Math.trunc(Number(chunk.partIndex))),
+  ].join('|');
+}
+
+export function signChunk(userId: string, chunk: ChunkIdentity): string {
+  const key = chunkSigningKey();
+  if (!key) return '';
+  return createHmac('sha256', key).update(chunkPayload(userId, chunk)).digest('base64url');
+}
+
+export function verifyChunkSignature(
+  userId: string,
+  chunk: ChunkIdentity,
+  signature: string | null | undefined,
+): boolean {
+  if (!signature || !userId) return false;
+  const expected = signChunk(userId, chunk);
+  if (!expected) return false;
+  const a = Buffer.from(signature);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function isStorageChannel(channelId: string | null | undefined): boolean {
+  return !!channelId && STORAGE_CHANNELS.has(formatBotChatId(String(channelId)));
+}
+
+export interface RegistryChunk {
+  part_index: number;
+  channel_id: string;
+  message_id: number | null;
+  file_id: string | null;
+  chunk_size: number | null;
+  signature: string | null;
+  source: string;
+  user_id: string;
+}
+
+/**
+ * Decide whether one raw_ref chunk may be served for a node owned by
+ * ownerId. True only when the channel is a storage channel AND either
+ * the chunk carries a valid server signature for the owner, or the
+ * registry holds this exact chunk for this node (backfill row, or an
+ * upload row whose stored signature verifies for the owner).
+ */
+export function chunkAuthorized(
+  ownerId: string,
+  chunk: ChunkIdentity & { signature?: string | null },
+  registry: RegistryChunk[],
+): boolean {
+  if (!isStorageChannel(chunk.channelId)) return false;
+  if (verifyChunkSignature(ownerId, chunk, chunk.signature)) return true;
+  const channelId = formatBotChatId(String(chunk.channelId));
+  const row = registry.find(
+    (r) =>
+      Number(r.part_index) === Number(chunk.partIndex) &&
+      r.user_id === ownerId &&
+      formatBotChatId(String(r.channel_id)) === channelId &&
+      (r.message_id == null || Number(r.message_id) === Number(chunk.messageId || 0)) &&
+      (!r.file_id || !chunk.fileId || r.file_id === chunk.fileId) &&
+      // A row an attacker registered directly (no server signature) is
+      // worthless; backfill rows predate signing and are the trusted
+      // snapshot. Upload rows must carry a signature that verifies.
+      (r.source === 'backfill' ||
+        verifyChunkSignature(ownerId, chunk, r.signature)),
+  );
+  return !!row;
 }

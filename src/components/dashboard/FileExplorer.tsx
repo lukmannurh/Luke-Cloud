@@ -717,14 +717,14 @@ export function FileExplorer({
                 <div>
                   <label className="text-xs text-zinc-400 block mb-0.5">Created</label>
                   <div className="text-sm text-zinc-300">
-                    {new Date(infoNode.createdAt).toLocaleString()}
+                    {new Date(infoNode.createdAt || 0).toLocaleString()}
                   </div>
                 </div>
                 
                 <div>
                   <label className="text-xs text-zinc-400 block mb-0.5">Modified</label>
                   <div className="text-sm text-zinc-300">
-                    {new Date(infoNode.modifiedAt).toLocaleString()}
+                    {new Date(infoNode.modifiedAt || 0).toLocaleString()}
                   </div>
                 </div>
               </div>

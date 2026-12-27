@@ -208,6 +208,8 @@ export interface TelegramChunk {
   fileId?: string;
   /** Channel holding this chunk (v2) */
   channelId?: string;
+  /** Server HMAC signature authorizing download/delete of this chunk */
+  signature?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -308,7 +310,7 @@ export interface VaultVersionRecord {
  * Binary storage avoids encoding bugs and is more efficient.
  */
 export interface EncryptedCredentialRecord {
-  credentialKey: 'telegram_session' | 'google_oauth_tokens' | 'app_config' | 'pooled_accounts';
+  credentialKey: 'telegram_session' | 'google_oauth_tokens' | 'app_config' | 'pooled_accounts' | 'vfs_registry';
   /** Raw 12-byte ArrayBuffer IV — NOT base64 encoded */
   iv: ArrayBuffer;
   /**

@@ -193,7 +193,7 @@ export function ExecutiveDashboard({
                       </div>
                     </div>
                     <span className="shrink-0 text-[11px] text-zinc-400">
-                      {new Date(file.modifiedAt || file.createdAt).toLocaleDateString()}
+                      {new Date(file.modifiedAt || file.createdAt || 0).toLocaleDateString()}
                     </span>
                   </div>
                 ))}

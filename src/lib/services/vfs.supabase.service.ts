@@ -38,6 +38,7 @@ export async function ensureUserExistsInDB(userId: string, email?: string, name?
 class VFSService {
   private pendingFolderCreations = new Map<string, Promise<any>>();
   private readonly STORAGE_KEY = 'vfs_registry';
+  private memoryCache: VFSNode[] | null = null;
   
   private async getUserId(overrideUserId?: string): Promise<string> {
     let userIdToReturn: string | null = null;
@@ -77,8 +78,9 @@ class VFSService {
         }
       }
 
-      // 3. Check for transient Guest session (works in production Vercel)
-      if (!userIdToReturn) {
+      // 3. Dev mock session: development builds with VITE_AUTH_MODE=mock
+      // only. Never honored in production.
+      if (!userIdToReturn && import.meta.env.DEV && import.meta.env.VITE_AUTH_MODE === 'mock') {
         const stored = localStorage.getItem('dev_session_user');
         if (stored) {
           try {
@@ -92,7 +94,7 @@ class VFSService {
         }
       }
 
-      if (!userIdToReturn && (window as any).__MOCK_SESSION_ID__) {
+      if (!userIdToReturn && import.meta.env.DEV && import.meta.env.VITE_AUTH_MODE === 'mock' && (window as any).__MOCK_SESSION_ID__) {
         userIdToReturn = (window as any).__MOCK_SESSION_ID__;
       }
     }
@@ -135,7 +137,7 @@ class VFSService {
   private mapRowToNode(row: any): VFSNode {
     if (!row) return null as any;
 
-    let rawRefObj = null;
+    let rawRefObj: any = null;
     if (row.raw_ref) {
       if (typeof row.raw_ref === 'string') {
         try { rawRefObj = JSON.parse(row.raw_ref); } catch (e) { rawRefObj = null; }
@@ -542,7 +544,7 @@ class VFSService {
     return this.mapRowToNode(data);
   }
 
-  async deleteNode(nodeId: string): Promise<VFSNode[]> {
+  async deleteNode(nodeId: string, _overrideUserId?: string): Promise<VFSNode[]> {
     if (nodeId === 'root') throw new Error('System root directory cannot be deleted.');
     const userId = await this.getUserId();
     
@@ -598,7 +600,7 @@ class VFSService {
     return deletedNodes;
   }
 
-  async moveNode(nodeId: string, newParentId: string): Promise<VFSNode> {
+  async moveNode(nodeId: string, newParentId: string, _overrideUserId?: string): Promise<VFSNode> {
     if (nodeId === 'root') throw new Error('System root directory cannot be moved.');
     const userId = await this.getUserId();
     const node = await this.getNode(nodeId);
@@ -633,7 +635,7 @@ class VFSService {
     return this.mapRowToNode(data);
   }
 
-  async copyNode(nodeId: string, targetParentId: string): Promise<VFSNode> {
+  async copyNode(nodeId: string, targetParentId: string, _overrideUserId?: string): Promise<VFSNode> {
     const nodeToCopy = await this.getNode(nodeId);
     if (!nodeToCopy) throw new Error('Node not found');
     
@@ -655,7 +657,7 @@ class VFSService {
     });
   }
 
-  async renameNode(nodeId: string, newName: string): Promise<VFSNode> {
+  async renameNode(nodeId: string, newName: string, _overrideUserId?: string): Promise<VFSNode> {
     if (nodeId === 'root') throw new Error('System root directory cannot be renamed.');
     const userId = await this.getUserId();
     const node = await this.getNode(nodeId);

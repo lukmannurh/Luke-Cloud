@@ -43,3 +43,60 @@ describe('server storage helpers', () => {
     expect(rateLimited(key, 2, 60_000)).toBe(true);
   });
 });
+
+import { signChunk, verifyChunkSignature, chunkAuthorized, isStorageChannel } from '../../api/_lib';
+
+describe('chunk reference authorization', () => {
+  process.env.CHUNK_SIGNING_SECRET = 'unit-test-signing-secret';
+  const owner = 'user-owner';
+  const chunk = {
+    channelId: '-1004398954359',
+    messageId: 4242,
+    fileId: 'file-abc',
+    partIndex: 0,
+  };
+
+  it('accepts a server-signed chunk for its owner only', () => {
+    const signature = signChunk(owner, chunk);
+    expect(signature).not.toBe('');
+    expect(verifyChunkSignature(owner, chunk, signature)).toBe(true);
+    expect(verifyChunkSignature('user-attacker', chunk, signature)).toBe(false);
+    expect(chunkAuthorized(owner, { ...chunk, signature }, [])).toBe(true);
+    // Copied into the attacker's own node: signer != node owner.
+    expect(chunkAuthorized('user-attacker', { ...chunk, signature }, [])).toBe(false);
+  });
+
+  it('rejects forged raw_ref chunk identities', () => {
+    expect(chunkAuthorized(owner, chunk, [])).toBe(false);
+    expect(chunkAuthorized(owner, { ...chunk, signature: 'forged' }, [])).toBe(false);
+    const signature = signChunk(owner, chunk);
+    expect(chunkAuthorized(owner, { ...chunk, messageId: 9999, signature }, [])).toBe(false);
+    expect(chunkAuthorized(owner, { ...chunk, fileId: 'other', signature }, [])).toBe(false);
+  });
+
+  it('accepts legacy backfill registry rows, rejects direct-registered rows', () => {
+    const legacy = { channelId: chunk.channelId, messageId: 777, partIndex: 0 };
+    const backfill = [{
+      part_index: 0, channel_id: chunk.channelId, message_id: 777,
+      file_id: null, chunk_size: 10, signature: null,
+      source: 'backfill', user_id: owner,
+    }];
+    expect(chunkAuthorized(owner, legacy, backfill)).toBe(true);
+    expect(chunkAuthorized('user-attacker', legacy, backfill)).toBe(false);
+    const direct = [{ ...backfill[0], source: 'upload', signature: 'forged' }];
+    expect(chunkAuthorized(owner, legacy, direct)).toBe(false);
+    const signedUpload = [{
+      ...backfill[0], source: 'upload', message_id: chunk.messageId,
+      file_id: chunk.fileId, signature: signChunk(owner, chunk),
+    }];
+    expect(chunkAuthorized(owner, chunk, signedUpload)).toBe(true);
+  });
+
+  it('enforces the storage channel allowlist', () => {
+    expect(isStorageChannel('-1004398954359')).toBe(true);
+    expect(isStorageChannel('-1004405764561')).toBe(false); // admin channel
+    expect(isStorageChannel('-1009999999999')).toBe(false);
+    const signature = signChunk(owner, { ...chunk, channelId: '-1009999999999' });
+    expect(chunkAuthorized(owner, { ...chunk, channelId: '-1009999999999', signature }, [])).toBe(false);
+  });
+});

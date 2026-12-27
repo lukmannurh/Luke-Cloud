@@ -9,7 +9,6 @@ import '@vitest/coverage-v8';
 // ── SubtleCrypto polyfill for JSDOM environment ───────────────────────────────
 // JSDOM does not implement window.crypto.subtle. We use Node.js's built-in
 // WebCrypto implementation (available in Node 18+) as a drop-in replacement.
-// @ts-expect-error -- runtime env access
 import { webcrypto } from 'node:crypto';
 
 // Make SubtleCrypto available globally in the test environment

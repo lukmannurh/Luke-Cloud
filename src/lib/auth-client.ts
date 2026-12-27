@@ -93,8 +93,8 @@ export const authClient = {
         username: desiredUsername,
         image: mappedUser.image || null,
         emailVerified: true,
-        createdAt: mappedUser.createdAt || new Date().toISOString(),
-        updatedAt: mappedUser.updatedAt || new Date().toISOString()
+        createdAt: mappedUser.created_at || new Date().toISOString(),
+        updatedAt: mappedUser.updated_at || new Date().toISOString()
       }, { onConflict: 'id' });
 
       if (upsertError) {

@@ -1,14 +1,22 @@
 /**
  * POST /api/storage/upload — authenticated chunk upload (raw body, <=4MB).
- * Headers: Authorization: Bearer <supabase JWT>, X-File-Name, X-Part-Index.
- * Stores the chunk in a Telegram channel via Bot API sendDocument and
+ * Headers: Authorization: Bearer <supabase JWT>, X-File-Name, X-Part-Index,
+ * X-Node-Id (client-generated node UUID the chunk will belong to).
+ * Stores the chunk in a Telegram channel via Bot API sendDocument, signs
+ * the chunk reference server-side, registers it in storage_chunks, and
  * returns the v2 chunk reference. Bot tokens never leave the server.
+ * The signature + registry are what later authorize download/delete;
+ * raw_ref alone (client-writable) proves nothing.
  */
-import { applyCors, json, requireUser, rateLimited, botTokens, channelForFile, readBody } from '../_lib.js';
+import {
+  applyCors, json, requireUser, rateLimited, botTokens, channelForFile,
+  readBody, signChunk, supabaseAsCaller,
+} from '../_lib.js';
 
 export const config = { api: { bodyParser: false } };
 
 const MAX_CHUNK = 4 * 1024 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function handler(req: any, res: any) {
   if (applyCors(req, res)) return;
@@ -20,10 +28,19 @@ export default async function handler(req: any, res: any) {
     return json(res, 429, { error: 'Too many uploads, try again later' });
   }
 
-  const filename = decodeURIComponent((req.headers['x-file-name'] as string) || 'file');
+  let filename: string;
+  try {
+    filename = decodeURIComponent((req.headers['x-file-name'] as string) || 'file');
+  } catch {
+    return json(res, 400, { error: 'Invalid file name encoding' });
+  }
   const partIndex = Number(req.headers['x-part-index'] || 0);
   if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 100000) {
     return json(res, 400, { error: 'Invalid part index' });
+  }
+  const nodeId = String(req.headers['x-node-id'] || '');
+  if (nodeId && !UUID_RE.test(nodeId)) {
+    return json(res, 400, { error: 'Invalid node id' });
   }
 
   let body: Buffer;
@@ -52,13 +69,42 @@ export default async function handler(req: any, res: any) {
       });
       const data: any = await tg.json().catch(() => null);
       if (tg.ok && data?.ok && data.result?.document?.file_id) {
+        const messageId = data.result.message_id;
+        const fileId = data.result.document.file_id;
+        const signature = signChunk(user.id, { channelId, messageId, fileId, partIndex });
+        // Best-effort registry write (as the caller; the RPC pins user_id
+        // to auth.uid()). The signature alone also authorizes later
+        // download/delete, so a registry failure must not fail the upload.
+        let registered = false;
+        if (nodeId) {
+          try {
+            const { data: reg, error: regError } = await supabaseAsCaller(req).rpc(
+              'register_storage_chunk',
+              {
+                p_node_id: nodeId,
+                p_channel_id: channelId,
+                p_message_id: messageId,
+                p_file_id: fileId,
+                p_part_index: partIndex,
+                p_chunk_size: body.length,
+                p_signature: signature,
+              },
+            );
+            registered = !regError && reg === true;
+            if (regError) console.error('[storage/upload] registry write failed:', regError.message);
+          } catch (e: any) {
+            console.error('[storage/upload] registry write failed:', e?.message);
+          }
+        }
         return json(res, 200, {
           version: 2,
           partIndex,
           channelId,
-          messageId: data.result.message_id,
-          fileId: data.result.document.file_id,
+          messageId,
+          fileId,
           chunkSize: body.length,
+          signature,
+          registered,
         });
       }
       lastError = data?.description || `HTTP ${tg.status}`;

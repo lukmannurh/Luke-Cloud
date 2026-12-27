@@ -11,7 +11,7 @@ describe('Telegram Worker: Raw RPC Protection (Regression Test)', () => {
     // 2.5 MB / 0.5 MB = 5 chunks exactly
     expect(totalParts).toBe(5);
 
-    const chunkSizes = [];
+    const chunkSizes: number[] = [];
     for (let i = 0; i < totalParts; i++) {
       const start = i * CHUNK_SIZE;
       const end = Math.min(start + CHUNK_SIZE, fileSizeBytes);
@@ -34,7 +34,7 @@ describe('Telegram Worker: Raw RPC Protection (Regression Test)', () => {
 
     // Ensure it sets correctly in Api.InputFileBig
     const inputFile = new Api.InputFileBig({
-      id: BigInt(12345),
+      id: BigInt(12345) as any,
       parts: 5,
       name: pristineName,
     });

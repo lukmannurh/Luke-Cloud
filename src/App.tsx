@@ -303,10 +303,16 @@ export default function App() {
     let mounted = true;
 
     // Supabase Keep-Alive Ping
-    supabase.from('user').select('id').limit(1).then().catch();
+    supabase.from('user').select('id').limit(1).then(() => {}, () => {});
 
-    // Check dev mock bypass first
+    // Dev mock bypass: development builds with VITE_AUTH_MODE=mock only.
+    // In production a dev_session_user entry is ignored and removed, so
+    // localStorage can never fabricate an authenticated session.
     const checkMockBypass = () => {
+      if (!(import.meta.env.DEV && import.meta.env.VITE_AUTH_MODE === 'mock')) {
+        try { localStorage.removeItem('dev_session_user'); } catch { /* ignore */ }
+        return null;
+      }
       try {
         const stored = localStorage.getItem('dev_session_user');
         if (stored) return JSON.parse(stored);
@@ -368,7 +374,7 @@ export default function App() {
 
         // Purge any stale local storage VFS cache keys on user login so directory queries fetch fresh DB records
         try {
-          const keysToRemove = [];
+          const keysToRemove: string[] = [];
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
             if (key && (key.startsWith('vfs_') || key.includes('cache'))) {
@@ -517,7 +523,7 @@ export default function App() {
     id: string;
     fileName: string;
     progress: number;
-    status: 'uploading' | 'success' | 'error';
+    status: 'queued' | 'uploading' | 'success' | 'error';
     errorMessage?: string;
   }
   const [activeUploadsTracker, setActiveUploadsTracker] = useState<Record<string, ActiveUpload>>({});
@@ -653,7 +659,7 @@ export default function App() {
         if (node.type === 'folder') {
           handleNavigateFolder(node.id);
         } else if (node.type === 'file') {
-          handleNavigateFolder(node.parentId);
+          handleNavigateFolder(node.parentId || 'root');
           // Auto preview will be triggered by FileExplorer prop
         }
         setSharedNodeId(null);
@@ -720,7 +726,7 @@ export default function App() {
       setCurrentFolderId(folderId);
       
       // Compute full breadcrumb path
-      const newBreadcrumbs = [];
+      const newBreadcrumbs: BreadcrumbItem[] = [];
       let current: any = folderNode;
       while (current && current.id !== 'root') {
         newBreadcrumbs.unshift({ id: current.id, name: current.name });
@@ -786,6 +792,7 @@ export default function App() {
           t.id === txId ? { ...t, status: 'Streaming to Cloud Core...' } : t
         ));
 
+        const newNodeId = crypto.randomUUID();
         const tgRef = await uploadService.uploadToTelegram(
           file,
           '',
@@ -800,13 +807,14 @@ export default function App() {
               ...prev,
               [txId]: { ...prev[txId], progress: pct }
             }));
-          }
+          },
+          newNodeId
         );
 
         const targetParentId = await ensurePathExists(file.webkitRelativePath, currentFolderId);
 
         const newFileNode = await vfsService.addFile({
-          id: crypto.randomUUID(),
+          id: newNodeId,
           name: file.name,
           type: 'file',
           path: '',
@@ -882,7 +890,7 @@ export default function App() {
     };
 
     const CONCURRENCY_LIMIT = 3;
-    const uploadWorkers = [];
+    const uploadWorkers: Promise<void>[] = [];
     for (let i = 0; i < CONCURRENCY_LIMIT; i++) {
       uploadWorkers.push(processNext());
     }
@@ -961,7 +969,7 @@ export default function App() {
                 })
               });
               const data = await res.json();
-              if (!res.ok) throw new Error('Token refresh failed: ' + (data.error_description || data.error), { cause: err });
+              if (!res.ok) throw Object.assign(new Error('Token refresh failed: ' + (data.error_description || data.error)), { cause: err });
               
               targetAccount = {
                 ...targetAccount,
@@ -987,7 +995,7 @@ export default function App() {
         } else if (isTelegramRef(ref as any)) {
           
           if (isNativeStream) {
-            const blob = await downloadService.streamDownloadFromTelegram({ ...(ref as any), nodeId: fileNode.id, size: fileNode.size }, [], fileNode.name, fileNode.size, (progress, speedText) => {
+            const blob = await downloadService.streamDownloadFromTelegram({ ...(ref as any), nodeId: fileNode.id, size: fileNode.size }, [], fileNode.name, fileNode.size || 0, (progress, speedText) => {
               const pct = Math.min(100, Math.max(0, progress * 100)); // TASK 3: overflow guard
               const displayStatus = speedText ? `Downloading (core node) • ${speedText}` : `Downloading (core node)`;
               setActiveTransfers(prev => prev.map(t => t.id === txId ? { ...t, status: displayStatus, progress: pct } : t));

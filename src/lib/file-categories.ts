@@ -1,4 +1,4 @@
-import { VFSNode } from '../../types';
+import { VFSNode } from '../types';
 
 export const CATEGORIES = {
   IMAGES: 'Images',

@@ -198,7 +198,8 @@ export class UploadService {
     file: File,
     _channelId?: string,
     _workers?: Worker[],
-    onProgress?: (progress: number, speedText?: string) => void
+    onProgress?: (progress: number, speedText?: string) => void,
+    nodeId?: string
   ): Promise<TelegramRef> {
     const { supabase } = await import('./supabaseClient');
     const { data: { session } } = await supabase.auth.getSession();
@@ -220,6 +221,7 @@ export class UploadService {
           'X-File-Name': encodeURIComponent(file.name),
           'X-Part-Index': String(i),
           'X-File-Type': file.type || '',
+          ...(nodeId ? { 'X-Node-Id': nodeId } : {}),
           'Content-Type': 'application/octet-stream',
         },
         body: blob,
@@ -233,6 +235,7 @@ export class UploadService {
         fileId: data.fileId,
         channelId: data.channelId,
         chunkSize: data.chunkSize,
+        signature: data.signature,
       } as TelegramChunk);
       if (onProgress) {
         const done = Math.min(file.size, start + blob.size);

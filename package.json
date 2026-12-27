@@ -2,17 +2,17 @@
   "name": "luke-cloud",
   "private": true,
   "version": "0.1.0",
-  "description": "Luke Cloud \u2014 Encrypted multi-cloud storage aggregator (BYOS model)",
+  "description": "Luke Cloud \u2014 personal cloud storage aggregator (files stored as Telegram documents, metadata in Supabase; not end-to-end encrypted)",
   "type": "module",
   "scripts": {
     "dev": "vite --force",
-    "build": "vite build",
+    "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src api",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc -b"
   },
   "dependencies": {
     "@radix-ui/react-dropdown-menu": "^2.1.21",

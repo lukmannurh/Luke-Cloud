@@ -2,21 +2,26 @@
  * POST /api/storage/download — segment download, owner or shared only.
  * Body: { nodeId, offset, length } (length <= 4MB).
  * Access is decided by RLS: the node row is read with the caller's JWT
- * (owner) or anonymously (shared nodes only). Bytes are then fetched
- * server-side from Telegram; bot tokens never reach the browser.
+ * (owner) or anonymously (shared nodes only). raw_ref is client-writable,
+ * so every chunk must additionally be authorized: storage-channel
+ * allowlist plus a valid server signature for the node owner, or a
+ * storage_chunks registry row for this node (legacy backfill / signed
+ * upload). Bytes are then fetched server-side from Telegram; bot tokens
+ * never reach the browser.
  *  - v2 refs (Bot API file_id chunks): getFile + ranged fetch.
  *  - legacy refs (MTProto message ids): GramJS with a server bot token.
  */
 import {
   applyCors, json, rateLimited, clientIp, botTokens, telegramApiCreds,
-  supabaseAsCaller, readJson, formatBotChatId,
+  supabaseAsCaller, readJson, formatBotChatId, requireUser, chunkAuthorized,
+  type RegistryChunk,
 } from '../_lib.js';
 
 export const config = { maxDuration: 60 };
 
 const MAX_SEGMENT = 4 * 1024 * 1024;
 
-interface Chunk { partIndex: number; chunkSize: number; fileId?: string; messageId?: number; channelId?: string }
+interface Chunk { partIndex: number; chunkSize: number; fileId?: string; messageId?: number; channelId?: string; signature?: string }
 
 function parseChunks(rawRef: any): Chunk[] {
   const list = Array.isArray(rawRef?.chunks) ? rawRef.chunks : [];
@@ -27,6 +32,7 @@ function parseChunks(rawRef: any): Chunk[] {
       fileId: c.fileId || c.file_id || undefined,
       messageId: c.messageId ? Number(c.messageId) : undefined,
       channelId: c.channelId || rawRef?.channelId || rawRef?.channel_id,
+      signature: c.signature || undefined,
     }))
     .sort((a: Chunk, b: Chunk) => a.partIndex - b.partIndex);
 }
@@ -119,19 +125,31 @@ export default async function handler(req: any, res: any) {
     return json(res, 429, { error: 'Too many downloads, try again later' });
   }
 
+  // A presented-but-invalid JWT is an auth failure (401), never a 500
+  // and never silently downgraded to anonymous shared access.
+  if (req.headers?.authorization) {
+    const user = await requireUser(req);
+    if (!user) return json(res, 401, { error: 'Unauthorized' });
+  }
+
   const body = await readJson(req);
   const nodeId = String(body.nodeId || '');
-  const offset = Number(body.offset || 0);
-  const length = Math.min(Number(body.length || MAX_SEGMENT), MAX_SEGMENT);
-  if (!/^[0-9a-f-]{36}$/i.test(nodeId) || !Number.isInteger(offset) || offset < 0 || length <= 0) {
+  const offset = body.offset === undefined ? 0 : Number(body.offset);
+  const rawLength = body.length === undefined ? MAX_SEGMENT : Number(body.length);
+  if (
+    !/^[0-9a-f-]{36}$/i.test(nodeId) ||
+    !Number.isInteger(offset) || offset < 0 ||
+    !Number.isInteger(rawLength) || rawLength <= 0
+  ) {
     return json(res, 400, { error: 'Invalid request' });
   }
+  const length = Math.min(rawLength, MAX_SEGMENT);
 
   // RLS decides: owner JWT sees own node, anon sees shared nodes only.
   const supabase = supabaseAsCaller(req);
   const { data: node, error } = await supabase
     .from('vfs_nodes')
-    .select('id,name,size,is_folder,telegram_channel_id,raw_ref,mime_type')
+    .select('id,user_id,name,size,is_folder,telegram_channel_id,raw_ref,mime_type')
     .eq('id', nodeId)
     .maybeSingle();
   if (error) return json(res, 500, { error: 'Lookup failed' });
@@ -141,8 +159,40 @@ export default async function handler(req: any, res: any) {
   if (offset >= totalSize && totalSize > 0) return json(res, 416, { error: 'Offset beyond end of file' });
   const want = totalSize > 0 ? Math.min(length, totalSize - offset) : length;
 
-  const chunks = parseChunks(node.raw_ref);
+  let chunks = parseChunks(node.raw_ref);
+
+  // Registry rows for this node (owner, or shared-node rule inside RPC).
+  const { data: regRows, error: regError } = await supabase.rpc('storage_chunks_for_node', {
+    p_node_id: nodeId,
+  });
+  if (regError) {
+    console.error('[storage/download] registry lookup failed:', regError.message);
+    return json(res, 500, { error: 'Lookup failed' });
+  }
+  const registry = (regRows || []) as RegistryChunk[];
+
+  if (!chunks.length && registry.length) {
+    chunks = registry.map((r) => ({
+      partIndex: Number(r.part_index),
+      chunkSize: Number(r.chunk_size || 0),
+      fileId: r.file_id || undefined,
+      messageId: r.message_id ? Number(r.message_id) : undefined,
+      channelId: r.channel_id,
+      signature: r.signature || undefined,
+    }));
+  }
   if (!chunks.length) return json(res, 404, { error: 'File data reference missing' });
+
+  // Every chunk must be authorized for the node owner; one forged chunk
+  // rejects the whole request instead of serving someone else's bytes.
+  for (const chunk of chunks) {
+    const channelId = chunk.channelId || node.telegram_channel_id || '';
+    if (!Number.isInteger(chunk.chunkSize) || chunk.chunkSize <= 0 ||
+        !chunkAuthorized(node.user_id, { ...chunk, channelId }, registry)) {
+      return json(res, 403, { error: 'Chunk reference not authorized' });
+    }
+    chunk.channelId = channelId;
+  }
 
   try {
     const out: Buffer[] = [];

@@ -5,7 +5,6 @@ import streamSaver from 'streamsaver';
 import { VFSNode } from '../../types';
 import { Download, File as FileIcon, Image as ImageIcon, Video as VideoIcon } from 'lucide-react';
 import { Card } from '../ui/Card';
-import { useParams } from 'react-router-dom';
 
 streamSaver.mitm = '/mitm.html?v=2';
 
@@ -97,7 +96,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
              let url: string | null = null;
              
              if (vfsNode.rawRef?.provider === 'telegram' || vfsNode.telegramChannelId) {
-                const blob = await downloadService.downloadNodeById(vfsNode.id, vfsNode.size, undefined, vfsNode.mimeType);
+                const blob = await downloadService.downloadNodeById(vfsNode.id, vfsNode.size || 0, undefined, vfsNode.mimeType);
                 url = URL.createObjectURL(blob);
              }
 
@@ -174,7 +173,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
                 </div>
                 <div className="overflow-hidden">
                   <p className="text-sm font-medium text-slate-200 truncate group-hover:text-white transition-colors">{child.name}</p>
-                  {child.type !== 'folder' && <p className="text-xs text-slate-400">{(child.size / 1024 / 1024).toFixed(2)} MB</p>}
+                  {child.type !== 'folder' && <p className="text-xs text-slate-400">{((child.size || 0) / 1024 / 1024).toFixed(2)} MB</p>}
                 </div>
               </a>
             ))}
@@ -217,7 +216,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
             <h1 className="text-xl font-bold text-white mb-2 break-all">{node.name}</h1>
             <div className="flex items-center gap-2 text-sm text-slate-400">
               <span className="bg-slate-800 px-2 py-1 rounded font-mono text-xs uppercase">{ext || 'FILE'}</span>
-              <span>{(node.size / 1024 / 1024).toFixed(2)} MB</span>
+              <span>{((node.size || 0) / 1024 / 1024).toFixed(2)} MB</span>
             </div>
           </div>
 
@@ -244,7 +243,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
                     if (setDownloadProgress) {
                       setDownloadProgress({ status: 'downloading', progress: 0, fileName: node.name, isMinimized: false });
                     }
-                    const blob = await downloadService.downloadNodeById(node.id, node.size, (progress) => {
+                    const blob = await downloadService.downloadNodeById(node.id, node.size || 0, (progress) => {
                       const percent = Math.min(100, Math.max(0, Math.round(progress * 100)));
                       if (setDownloadProgress) {
                         setDownloadProgress(prev => ({ ...prev, progress: percent }));

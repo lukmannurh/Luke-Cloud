@@ -16,8 +16,15 @@ Telegram channels; metadata (virtual file system) lives in Supabase Postgres.
     Access is decided by Supabase RLS with the caller's JWT (owner) or
     anonymously for shared nodes only. Legacy files (MTProto message-id
     refs) are fetched server-side with GramJS using a server bot token.
+  - `POST /api/storage/delete` — owner-only; deletes chunk messages,
+    then the VFS row.
   - `POST /api/notify` — authenticated, chat allowlist, rate limited.
-  - `POST /api/auth/*` — Supabase Auth proxy, origin-restricted CORS.
+  - Chunk authorization: `raw_ref` is client-writable, so it is never
+    trusted alone. Upload HMAC-signs each chunk (bound to the uploader)
+    and registers it in `storage_chunks` (RLS deny-all; RPC-only access,
+    backfilled from pre-registry `raw_ref` values). Download/delete only
+    serve chunks on the five storage channels that carry a valid server
+    signature for the node owner or a registry row for that node.
 - **Database**: Supabase Postgres with RLS. `vfs_nodes` is owner-only plus
   shared-node read; `user` rows are own-row only (username checks go through
   the `username_available` RPC). See `supabase/migrations/`.
@@ -46,9 +53,12 @@ npm run lint
 npm run build
 ```
 
-Deploy: Vercel project `lukman-cloud`. Server env vars required:
+Deploy: Vercel project `luke-cloud`. Server env vars required:
 `TELEGRAM_BOT_TOKEN*`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`,
 `CRON_SECRET`, plus `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.
+Optional: `CHUNK_SIGNING_SECRET` (chunk HMAC key; defaults to deriving
+from the primary bot token — set it before rotating that token, or
+re-trust registry rows in SQL after rotation).
 
 ## Rotating Telegram bot tokens
 

@@ -69,6 +69,7 @@ describe('VFS UI Interaction flows', () => {
     const fileNode = await vfsService.addFile({
       id: 'file-123',
       name: 'report.pdf',
+      type: 'file',
       parentId: sourceFolder.id,
       path: '',
       size: 1024,
@@ -99,6 +100,7 @@ describe('VFS UI Interaction flows', () => {
     await vfsService.addFile({
       id: 'file-xyz',
       name: 'test.txt',
+      type: 'file',
       parentId: parentFolder.id,
       path: '',
       size: 500,
