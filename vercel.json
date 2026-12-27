@@ -35,6 +35,28 @@
           "value": "max-age=63072000; includeSubDomains; preload"
         }
       ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
+        }
+      ]
     }
   ],
   "rewrites": [
@@ -43,7 +65,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/((?!api/|\\.env|\\.git/|package\\.json|vercel\\.json|robots\\.txt).*)",
+      "source": "/((?!api/|\\.env|\\.git/|package\\.json|vercel\\.json|robots\\.txt|manifest\\.webmanifest|offline\\.html|sw\\.js|icons/).*)",
       "destination": "/index.html"
     }
   ]
