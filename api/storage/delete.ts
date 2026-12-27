@@ -60,11 +60,21 @@ export default async function handler(req: any, res: any) {
         signature: r.signature || undefined,
       }));
 
+  // Salinan file berbagi chunk yang sama. Jangan hapus pesan Telegram
+  // yang masih dirujuk node lain milik user yang sama.
+  const { data: siblings } = await supabase
+    .from('vfs_nodes').select('id,raw_ref').eq('user_id', user.id).neq('id', nodeId);
+  const stillUsed = new Set<string>();
+  for (const sib of siblings || []) {
+    const sc = Array.isArray((sib as any).raw_ref?.chunks) ? (sib as any).raw_ref.chunks : [];
+    for (const c of sc) stillUsed.add(`${c.channelId || (sib as any).raw_ref?.channelId}:${Number(c.messageId || c.message_id || 0)}`);
+  }
   let deletedMessages = 0;
   let skippedUnauthorized = 0;
   const tokens = botTokens();
   for (const chunk of chunks) {
     if (!chunk.messageId) continue;
+    if (stillUsed.has(`${chunk.channelId}:${chunk.messageId}`)) continue;
     if (!chunkAuthorized(user.id, chunk, registry)) {
       skippedUnauthorized += 1;
       continue;

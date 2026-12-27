@@ -194,11 +194,19 @@ class VFSService {
     const userId = await this.getUserId(overrideUserId);
 
     // Strict isolation rule: ALWAYS append .eq('user_id', userId)
-    const { data, error } = await supabase
-      .from('vfs_nodes')
-      .select('*')
-      .eq('user_id', userId)
-      .or('is_deleted.eq.false,is_deleted.is.null');
+    const data: any[] = [];
+    let error: any = null;
+    for (let from = 0; ; from += 1000) {
+      const page = await supabase
+        .from('vfs_nodes')
+        .select('*')
+        .eq('user_id', userId)
+        .or('is_deleted.eq.false,is_deleted.is.null')
+        .range(from, from + 999);
+      if (page.error) { error = page.error; break; }
+      data.push(...(page.data || []));
+      if (!page.data || page.data.length < 1000) break;
+    }
       
     if (error) {
       console.error('[FATAL] Supabase getNodes (loadRegistry) error:', error);
@@ -575,14 +583,15 @@ class VFSService {
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.access_token) {
         for (const n of deletedNodes.filter((x) => x.type === 'file')) {
-          await fetch('/api/storage/delete', {
+          const res = await fetch('/api/storage/delete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
             body: JSON.stringify({ nodeId: n.id }),
-          }).catch(() => null);
+          });
+          if (!res.ok) throw new Error(`Hapus file di server gagal (${res.status}). File tidak dihapus.`);
         }
       }
-    } catch { /* fall through to DB delete below */ }
+    } catch (e) { throw e; }
 
     const remainingIds = idsToDelete;
     if (remainingIds.length > 0) {
@@ -607,16 +616,27 @@ class VFSService {
     const node = await this.getNode(nodeId);
     if (node && node.name === 'Root') throw new Error('System root directory cannot be moved.');
 
-    const newParent = await this.getNode(newParentId);
+    if (!node) throw new Error('Node not found');
+    const destId = !newParentId || newParentId === 'root' ? null : newParentId;
+    if (destId === nodeId) throw new Error('Folder tidak bisa dipindah ke dirinya sendiri.');
+    let newParent: VFSNode | null = null;
+    if (destId) {
+      newParent = (await this.getNode(destId)) ?? null;
+      if (!newParent || newParent.type !== 'folder') throw new Error('Folder tujuan tidak ditemukan.');
+      // Tolak siklus: tujuan tidak boleh turunan node yang dipindah.
+      let cursor: VFSNode | null = newParent;
+      while (cursor) {
+        if (cursor.id === nodeId) throw new Error('Folder tidak bisa dipindah ke dalam isinya sendiri.');
+        cursor = cursor.parentId ? ((await this.getNode(cursor.parentId)) ?? null) : null;
+      }
+    }
     
-    if (!node || !newParent) throw new Error('Node or parent not found');
-    
-    const newPath = newParent.path === '/' ? `/${node.name}` : `${newParent.path}/${node.name}`;
+    const newPath = !newParent || newParent.path === '/' ? `/${node.name}` : `${newParent.path}/${node.name}`;
     
     const { data, error } = await supabase
       .from('vfs_nodes')
       .update({
-        parent_id: newParentId,
+        parent_id: destId,
         path: newPath,
         raw_ref: { ...(node.rawRef || {}), modifiedAt: new Date().toISOString() }
       })
@@ -652,6 +672,8 @@ class VFSService {
     
     return this.addFile({
       ...nodeToCopy,
+      id: crypto.randomUUID(),
+      isShared: false,
       parentId: targetParentId,
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
