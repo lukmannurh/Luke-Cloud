@@ -205,6 +205,10 @@ export class UploadService {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) throw new Error('Login required to upload');
 
+    const MAX_FILE_BYTES = 500 * 1024 * 1024;
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error(`File terlalu besar: ${(file.size / 1048576).toFixed(0)}MB. Maksimal 500MB per file.`);
+    }
     const CHUNK_SIZE = Math.floor(3.5 * 1024 * 1024);
     const totalParts = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
     const chunks: TelegramChunk[] = [];
@@ -214,20 +218,36 @@ export class UploadService {
     for (let i = 0; i < totalParts; i++) {
       const start = i * CHUNK_SIZE;
       const blob = file.slice(start, Math.min(start + CHUNK_SIZE, file.size));
-      const res = await fetch('/api/storage/upload', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-          'X-File-Name': encodeURIComponent(file.name),
-          'X-Part-Index': String(i),
-          'X-File-Type': file.type || '',
-          ...(nodeId ? { 'X-Node-Id': nodeId } : {}),
-          'Content-Type': 'application/octet-stream',
-        },
-        body: blob,
-      });
-      const data = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+      let data: any = null;
+      let lastError = '';
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch('/api/storage/upload', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${session.access_token}`,
+              'X-File-Name': encodeURIComponent(file.name),
+              'X-Part-Index': String(i),
+              'X-File-Type': file.type || '',
+              'X-File-Size': String(file.size),
+              ...(nodeId ? { 'X-Node-Id': nodeId } : {}),
+              'Content-Type': 'application/octet-stream',
+            },
+            body: blob,
+          });
+          data = await res.json().catch(() => ({} as any));
+          if (res.ok) break;
+          lastError = data.error || `HTTP ${res.status}`;
+          if (res.status < 500 && res.status !== 429) break;
+        } catch (e: any) {
+          lastError = e?.message || 'network error';
+        }
+        data = null;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1) ** 2));
+      }
+      if (!data) {
+        throw new Error(`Upload gagal di bagian ${i + 1}/${totalParts}: ${lastError}. Periksa koneksi lalu coba lagi.`);
+      }
       channelId = data.channelId;
       chunks.push({
         partIndex: i,

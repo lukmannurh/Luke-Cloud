@@ -144,7 +144,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
     setSuccess('');
     try {
       const generatedUsername = `guest_lukman_${crypto.randomUUID()}`;
-      const generatedPassword = Math.random().toString(36).slice(-10) + "X1!";
+      const generatedPassword = Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"[b % 55]).join("") + "!9";
       
       setGuestCredentials({ username: generatedUsername, password: generatedPassword, id: `dev-guest-${Date.now()}` });
       
@@ -211,9 +211,13 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setSuccess('Copied to clipboard!');
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSuccess('Copied to clipboard.');
+    } catch {
+      setError('Copy failed. Select the text and copy it manually.');
+    }
     setTimeout(() => setSuccess(''), 2000);
   };
 
@@ -236,8 +240,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
     <div className="relative min-h-dvh bg-surface-1 text-zinc-300 flex items-center justify-center md:flex-row flex-col selection:bg-accent/30">
       {/* Two column layout */}
       <div className="hidden md:flex md:w-[60%] flex-col items-center justify-center p-12 text-center h-full">
-        <h2 className="text-display font-bold text-zinc-100 mb-6">your files, one place</h2>
-        <p className="text-h2 text-zinc-400">Secure and scalable cloud storage for your folders.</p>
+        <h2 className="text-display font-bold text-zinc-100 mb-6">Luke Cloud</h2>
+        <p className="text-h2 text-zinc-400">Private file storage for family and friends. Files are stored on Telegram servers.</p>
       </div>
       <div className="w-full md:w-[40%] flex items-center justify-center p-4">
       
@@ -340,14 +344,14 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value)}
                   className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
-                  placeholder="Kode undangan dari pemilik"
+                  placeholder="Invite code from the owner"
                 />
               </div>
 
               <button
                 onClick={handleGuestConfirm}
                 disabled={isGuestLoading}
-                className="mt-2 w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] transition-all py-3 text-sm font-medium text-white ring-1 ring-indigo-500/50 shadow-[0_0_24px_rgba(79,70,229,0.25)] disabled:opacity-60"
+                className="mt-2 w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] transition-all py-3 text-sm font-medium text-white ring-1 ring-indigo-500/50 disabled:opacity-60"
               >
                 {isGuestLoading ? 'Activating…' : 'Continue to Dashboard'}
               </button>
@@ -373,8 +377,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                       required
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
-                      placeholder="John Doe"
+                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
+                      placeholder="Your name"
                     />
                   </div>
                 )}
@@ -391,8 +395,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                     title="Only alphanumeric characters and underscores are allowed"
                     value={username}
                     onChange={(e) => setUsername(e.target.value.toLowerCase())}
-                    className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
-                    placeholder="cool_user_123"
+                    className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
+                    placeholder="username"
                   />
                 </div>
 
@@ -407,7 +411,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 pr-11 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
+                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 pr-11 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
                       placeholder="••••••••"
                     />
                     <button
@@ -430,8 +434,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                       required
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
-                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
-                      placeholder="Kode undangan dari pemilik"
+                      className="w-full rounded-xl bg-[#0a0a1a]/60 border border-[#1e1e5a]/60 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/40 transition-all"
+                      placeholder="Invite code from the owner"
                     />
                   </div>
                 )}
@@ -439,7 +443,7 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
                 <button
                   type="submit"
                   disabled={loading}
-                  className="mt-2 w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] transition-all py-3 text-sm font-medium text-white ring-1 ring-indigo-500/50 shadow-[0_0_24px_rgba(79,70,229,0.25)] disabled:opacity-60 flex items-center justify-center gap-2"
+                  className="mt-2 w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] transition-all py-3 text-sm font-medium text-white ring-1 ring-indigo-500/50 disabled:opacity-60 flex items-center justify-center gap-2"
                 >
                   {loading ? (
                     <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
@@ -498,8 +502,8 @@ export function BetterAuthForm({ onDevBypass }: { onDevBypass?: (user: any) => v
           )}
         </div>
 
-        <p className="mt-6 text-center text-[11px] text-zinc-600">
-          Private cloud storage · Files stored on Telegram servers
+        <p className="mt-6 text-center text-[11px] text-zinc-400">
+          Private storage. Files are stored on Telegram servers and are not end-to-end encrypted.
         </p>
       </div>
       </div>

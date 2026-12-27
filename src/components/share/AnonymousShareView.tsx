@@ -271,7 +271,7 @@ export function AnonymousShareView({ sharedNodeId, setDownloadProgress }: { shar
               {downloadStatus === 'downloading' ? 'Downloading chunks...' : downloadStatus === 'error' ? 'Download Failed - Retry' : 'Download File'}
             </button>
             <div className="text-center">
-              <p className="text-xs text-slate-400">Shared securely via Luke Cloud</p>
+              <p className="text-xs text-slate-400">Shared via Luke Cloud</p>
             </div>
           </div>
         </div>

@@ -69,12 +69,12 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
           return (
             <div key={folder.id}>
               <div 
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${isSelected ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100 text-slate-700'}`}
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${isSelected ? 'bg-indigo-600/20 text-indigo-200' : 'hover:bg-slate-800/60 text-slate-300'}`}
                 style={{ paddingLeft: `${depth * 1.5 + 0.5}rem` }}
                 onClick={() => setSelectedFolderId(folder.id)}
               >
                 <div 
-                  className={`w-4 h-4 flex items-center justify-center shrink-0 ${hasChildren ? 'cursor-pointer hover:bg-slate-200 rounded' : ''}`}
+                  className={`w-4 h-4 flex items-center justify-center shrink-0 ${hasChildren ? 'cursor-pointer hover:bg-slate-700 rounded' : ''}`}
                   onClick={(e) => hasChildren ? toggleFolder(folder.id, e) : undefined}
                 >
                   {hasChildren ? (

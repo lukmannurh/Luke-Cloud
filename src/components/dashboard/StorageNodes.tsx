@@ -90,16 +90,10 @@ export function StorageNodes({
               <img src={logoAsset} alt="Storage" className="w-7 h-7 object-contain opacity-80" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Luke Cloud Storage</h2>
-              <p className="text-sm text-zinc-400">
-                Manage your storage usage, total files, and folder organization in your personal cloud.
-              </p>
+              <h2 className="text-xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Storage</h2>
+              <p className="text-sm text-zinc-400">Files are stored on Telegram servers.</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-emerald-400 ring-1 ring-emerald-500/20">
-            <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Active Plan
-          </span>
         </div>
 
         {/* Storage meter */}
@@ -107,7 +101,7 @@ export function StorageNodes({
           <div className="flex items-baseline justify-between">
             <p className="text-3xl md:text-4xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
               {formatSize(totalComputed)}{' '}
-              <span className="text-zinc-600 text-lg md:text-xl">/ {totalLimit > 0 ? formatSize(totalLimit) : 'Unlimited'}</span>
+              {totalLimit > 0 && <span className="text-zinc-500 text-lg md:text-xl">/ {formatSize(totalLimit)}</span>}
             </p>
           </div>
 
@@ -155,14 +149,14 @@ export function StorageNodes({
             iconBg: 'bg-emerald-500/10 text-emerald-400',
             label: 'Total Folders',
             value: `${safeNodes.filter(n => n?.type === 'folder').length} Folders`,
-            sub: 'Active directories',
+            sub: 'Folders you created',
           },
           {
             icon: <Database className="size-4" />,
             iconBg: 'bg-sky-500/10 text-sky-400',
-            label: 'Account Plan',
-            value: 'Luke Cloud Vault',
-            sub: 'Unlimited Tier',
+            label: 'Stored on',
+            value: 'Telegram',
+            sub: 'Files are not end-to-end encrypted',
           },
         ].map(({ icon, iconBg, label, value, sub }) => (
           <div key={label} className="rounded-2xl bg-[#141432]/30 ring-1 ring-white/5 border border-[#1e1e5a]/30 p-5">
@@ -178,12 +172,12 @@ export function StorageNodes({
 
 
 
-      {/* Top 10 Largest Files */}
+      {/* Largest files */}
       {top10Files.length > 0 && (
         <section className="rounded-3xl bg-[#141432]/20 ring-1 ring-white/5 border border-[#1e1e5a]/30 p-6 md:p-8">
           <div className="mb-6">
-            <h3 className="text-lg font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Top 10 Largest Files</h3>
-            <p className="text-sm text-zinc-400">The most space-consuming files across your storage.</p>
+            <h3 className="text-lg font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Largest files</h3>
+            <p className="text-sm text-zinc-400">Your largest files.</p>
           </div>
           <div className="space-y-2">
             {top10Files.map((file, index) => (
@@ -210,7 +204,7 @@ export function StorageNodes({
       {/* Active Transfers */}
       {safeTransfers.length > 0 && (
         <section className="rounded-2xl bg-[#141432]/20 ring-1 ring-white/5 border border-[#1e1e5a]/30 p-6">
-          <h3 className="text-sm font-medium text-zinc-200 mb-4">Active Operations</h3>
+          <h3 className="text-sm font-medium text-zinc-200 mb-4">Transfers</h3>
           <div className="flex flex-col gap-3">
             {safeTransfers.map(tx => (
               <div key={tx.id} className="bg-[#0a0a1a]/50 p-4 border border-[#1e1e5a]/40 rounded-xl">
@@ -220,7 +214,7 @@ export function StorageNodes({
                     {tx.progress !== undefined ? `${Math.round(tx.progress)}%` : '…'}
                   </span>
                 </div>
-                <div className="text-[10px] text-zinc-400 mb-2.5">{tx.status}</div>
+                <div className="text-[11px] text-zinc-400 mb-2.5">{tx.status}</div>
                 {tx.progress !== undefined && (
                   <div className="w-full h-1.5 bg-[#1e1e5a] rounded-full overflow-hidden">
                     <div

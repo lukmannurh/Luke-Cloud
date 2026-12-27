@@ -20,6 +20,7 @@ import { StorageNodes, TransferTask } from './components/dashboard/StorageNodes'
 import { ExecutiveDashboard } from './components/dashboard/ExecutiveDashboard';
 import { UploadGateway } from './components/dashboard/UploadGateway';
 import { ProfileView } from './components/profile/ProfileView';
+import { InstallPrompt } from './components/InstallPrompt';
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 
 import { VFSNode, AppConfig, PooledAccount, isGoogleDriveRef, isTelegramRef, GoogleDriveRef, TelegramRef } from './types';
@@ -194,7 +195,7 @@ const Sidebar = ({
               )}
               <button type="button" title="Profile" onClick={() => { if (onNavigateView) { onNavigateView('profile'); } else { setCurrentView('profile'); } setIsMobileMenuOpen(false); }} className="flex flex-col overflow-hidden flex-1 text-left">
                 <span className="text-sm font-semibold text-zinc-200 truncate">{activeUser?.name || 'User'}</span>
-                <span className="text-[10px] text-zinc-400 truncate" title={activeUser?.email || ''}>{activeUser?.email || ''}</span>
+                <span className="text-[11px] text-zinc-400 truncate" title={activeUser?.email || ''}>{activeUser?.email || ''}</span>
               </button>
               <button 
                 onClick={() => setShowLogoutModal(true)}
@@ -213,11 +214,8 @@ const Sidebar = ({
                   <span className="text-[11px] font-semibold uppercase tracking-widest">Storage</span>
                 </div>
               </div>
-              <div className="w-full h-1.5 bg-[#1e1e5a]/60 rounded-full overflow-hidden mt-1">
-                <div className="h-full bg-indigo-500 rounded-full w-[2%] min-w-[4px]"></div>
-              </div>
-              <div className="text-[10px] text-zinc-600 mt-0.5">
-                {formatSize(totalBytes)} of Unlimited used
+              <div className="text-[11px] text-zinc-400 mt-0.5">
+                {formatSize(totalBytes)} used
               </div>
             </div>
           </div>
@@ -409,7 +407,14 @@ export default function App() {
         setActiveUser(currentUser);
         setIsUserAuthenticated(true);
         setSessionLoading(false);
-        setCurrentView('vfs');
+        // Keep the view from the URL (refresh on /profile or /dashboard
+        // must not bounce to Files).
+        const path = window.location.pathname.toLowerCase();
+        setCurrentView(
+          path.includes('profile') ? 'profile' :
+          path.includes('dashboard') ? 'dashboard' :
+          (path.includes('storage') || path.includes('nodes')) ? 'nodes' : 'vfs'
+        );
       } else {
         setActiveUser(null);
         setIsUserAuthenticated(false);
@@ -484,18 +489,18 @@ export default function App() {
   // SEO / Dynamic Metadata
   useEffect(() => {
     let title = 'Luke Cloud';
-    let description = 'Secure and scalable cloud storage for your files.';
+    let description = 'Private file storage. Files are stored on Telegram servers.';
     if (currentView === 'vfs') {
       title = 'My Drive - Luke Cloud';
     } else if (currentView === 'dashboard') {
       title = 'Dashboard - Luke Cloud';
-      description = 'View your storage analytics and recent activity on Luke Cloud.';
+      description = 'Storage usage and recent files.';
     } else if (currentView === 'profile') {
       title = 'Profile - Luke Cloud';
       description = 'Your Luke Cloud profile and password settings.';
     } else if (currentView === 'nodes') {
       title = 'Storage Nodes - Luke Cloud';
-      description = 'Manage your distributed storage nodes and secure integration.';
+      description = 'Where your files are stored.';
     }
     
     document.title = title;
@@ -805,7 +810,7 @@ export default function App() {
       try {
         // ── PRIMARY: Telegram Unlimited Storage ─────────────────────────────
         setActiveTransfers(prev => prev.map(t =>
-          t.id === txId ? { ...t, status: 'Streaming to Cloud Core...' } : t
+          t.id === txId ? { ...t, status: 'Mengunggah...' } : t
         ));
 
         const newNodeId = crypto.randomUUID();
@@ -815,7 +820,7 @@ export default function App() {
           undefined,
           (progress, speedText) => {
             const pct = Math.min(100, Math.max(0, progress * 100));
-            const displayStatus = speedText ? `Cloud Core — ${pct.toFixed(0)}% • ${speedText}` : `Cloud Core — ${pct.toFixed(0)}%`;
+            const displayStatus = speedText ? `${pct.toFixed(0)}% • ${speedText}` : `${pct.toFixed(0)}%`;
             setActiveTransfers(prev => prev.map(t =>
               t.id === txId ? { ...t, status: displayStatus, progress: pct } : t
             ));
@@ -1102,7 +1107,7 @@ export default function App() {
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
         <div className="flex flex-col items-center gap-4">
           <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-slate-400 font-mono text-sm tracking-tight">Authenticating Session...</p>
+          <p className="text-slate-400 font-mono text-sm tracking-tight">Memeriksa sesi...</p>
         </div>
       </div>
     );
@@ -1116,7 +1121,7 @@ export default function App() {
         
         <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 animate-[scaleIn_0.3s_ease-out]">
           <div className="bg-slate-800/60 backdrop-blur-xl py-8 px-4 shadow-2xl sm:rounded-2xl sm:px-10 border border-slate-700/50">
-            <h3 className="text-xl font-bold text-white mb-6 text-center">Choose your unique username to activate your storage account</h3>
+            <h3 className="text-xl font-bold text-white mb-6 text-center">Pilih username</h3>
             <form onSubmit={async (e) => {
               e.preventDefault();
               setOnboardingLoading(true);
@@ -1230,7 +1235,8 @@ export default function App() {
   
   return (
     <div className="flex flex-col min-h-dvh bg-[#0a0a1a] font-sans">
-      
+      <InstallPrompt />
+
       {/* Mobile Header Topbar */}
       <div className="md:hidden flex items-center h-14 bg-[#0a0a1a] border-b border-[#1e1e5a]/40 px-4 shrink-0">
         <button 
@@ -1304,6 +1310,7 @@ export default function App() {
               <h2 className="text-2xl font-semibold text-zinc-100 tracking-tight" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
                 My Drive
               </h2>
+              <p className="text-sm text-zinc-400 -mt-4">Maksimal 500MB per file.</p>
               <div className="flex items-center gap-3 flex-wrap">
                 {/* Inputs hoisted above */}
               </div>
@@ -1329,7 +1336,7 @@ export default function App() {
                         <div className="relative shrink-0" ref={newMenuRef}>
                           <button
                             onClick={() => setIsNewMenuOpen(prev => !prev)}
-                            className="bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] text-white pl-4 pr-5 py-2.5 rounded-full font-medium shadow-[0_0_20px_rgba(79,70,229,0.25)] transition-all flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            className="bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] text-white pl-4 pr-5 py-2.5 rounded-full font-medium transition-all flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                           >
                             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -1936,9 +1943,9 @@ export default function App() {
             <div className="flex justify-between items-start mb-2">
               <div className="truncate pr-2 flex-1">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  {downloadProgress.status === 'decrypting' && 'Decrypting Secure Stream'}
-                  {downloadProgress.status === 'success' && 'Decryption Complete'}
-                  {downloadProgress.status === 'error' && 'Decryption Failed'}
+                  {downloadProgress.status === 'decrypting' && 'Downloading'}
+                  {downloadProgress.status === 'success' && 'Download complete'}
+                  {downloadProgress.status === 'error' && 'Download failed'}
                 </div>
                 <div className="text-sm font-semibold text-white truncate" title={downloadProgress.fileName}>
                   {downloadProgress.fileName}

@@ -214,8 +214,8 @@ export function FileExplorer({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
             </svg>
           </div>
-          <h2 className="text-lg font-semibold text-zinc-200 mb-2">Folder is Empty</h2>
-          <p className="text-sm text-zinc-400">Drag and drop files here to upload instantly</p>
+          <h2 className="text-lg font-semibold text-zinc-200 mb-2">This folder is empty</h2>
+          <p className="text-sm text-zinc-400">Upload files or drag them here.</p>
         </div>
       </div>
     );
@@ -300,13 +300,15 @@ export function FileExplorer({
                 onClick={async (e) => { 
                   e.stopPropagation(); 
                   try {
-                    await supabase.from('vfs_nodes').update({ is_shared: true }).eq('id', node.id);
+                    const { error } = await supabase.from('vfs_nodes').update({ is_shared: true }).eq('id', node.id);
+                    if (error) throw error;
+                    const link = window.location.origin + '/share/' + btoa(node.id);
+                    await navigator.clipboard.writeText(link);
+                    setToastMessage('Public link copied. Anyone with this link can open it.');
                   } catch(err) {
-                    console.error('Failed to update share status', err);
+                    console.error('Failed to create share link', err);
+                    setToastMessage('Failed to create share link. Try again.');
                   }
-                  const link = window.location.origin + '/share/' + btoa(node.id);
-                  navigator.clipboard.writeText(link);
-                  setToastMessage('Secure Share Link Copied to Clipboard');
                   setTimeout(() => setToastMessage(null), 3000);
                 }}
                 className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
@@ -530,7 +532,7 @@ export function FileExplorer({
                   <div className="relative z-10 flex items-center gap-3 bg-slate-950/80 border border-slate-800 px-5 py-3 rounded-full backdrop-blur-md shadow-2xl">
                     <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
                     <span className="text-sm font-medium text-slate-200 tracking-wide">
-                      Decrypting secure preview stream...
+                      Loading preview...
                     </span>
                   </div>
                 </div>
@@ -539,9 +541,9 @@ export function FileExplorer({
                   <div className="w-20 h-20 bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-rose-500/5">
                     <AlertTriangle className="w-10 h-10 text-rose-400" />
                   </div>
-                  <h4 className="text-xl font-bold text-slate-100 mb-2">Decryption Failed</h4>
+                  <h4 className="text-xl font-bold text-slate-100 mb-2">Preview failed</h4>
                   <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                    Failed to decrypt the secure preview stream within 7 seconds. The storage block may be incomplete or you are experiencing connectivity issues.
+                    The preview did not load within 7 seconds. The file may be incomplete, or your connection dropped.
                   </p>
                   <div className="flex items-center justify-center gap-3 w-full max-w-xs">
                     <button
@@ -644,9 +646,9 @@ export function FileExplorer({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                 </svg>
               </div>
-              <h3 className="text-xl font-bold text-zinc-100 mb-2">Confirm File Decryption</h3>
+              <h3 className="text-xl font-bold text-zinc-100 mb-2">Download file</h3>
               <p className="text-sm text-zinc-300">
-                Are you sure you want to securely decrypt and download <br/><span className="font-semibold text-zinc-200">{downloadConfirmNode.name}</span> from the pooled storage?
+                Download <br/><span className="font-semibold text-zinc-200">{downloadConfirmNode.name}</span>?
               </p>
             </div>
             

@@ -65,11 +65,8 @@ export function ExecutiveDashboard({
       {/* Hero greeting */}
       <header>
         <h2 className="text-3xl md:text-4xl font-semibold text-zinc-100 leading-none tracking-tight" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-          Welcome back.
+          Dashboard
         </h2>
-        <p className="mt-2 text-sm text-zinc-400 max-w-[60ch]">
-          Overview of your files, storage capacity, and recent activity.
-        </p>
       </header>
 
       {/* Bento grid */}
@@ -79,16 +76,12 @@ export function ExecutiveDashboard({
         <div className="col-span-12 lg:col-span-8 rounded-3xl bg-[#141432]/30 ring-1 ring-white/5 border border-[#1e1e5a]/30 p-6 md:p-8 flex flex-col h-full">
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 mb-1">Current capacity</p>
+              <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 mb-1">Storage used</p>
               <p className="text-3xl md:text-4xl font-semibold text-zinc-100" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
                 {formatSize(totalBytes)}{' '}
-                <span className="text-zinc-600 text-xl md:text-2xl">/ {totalQuota > 0 ? formatSize(totalQuota) : 'Unlimited'}</span>
+                {totalQuota > 0 && <span className="text-zinc-500 text-xl md:text-2xl">/ {formatSize(totalQuota)}</span>}
               </p>
             </div>
-            <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-emerald-400 ring-1 ring-emerald-500/20">
-              <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Storage Active
-            </span>
           </div>
 
           <div className="mt-auto pt-10 space-y-5">
@@ -137,7 +130,7 @@ export function ExecutiveDashboard({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-200 truncate whitespace-nowrap">Upload Files</p>
-                <p className="text-[10px] text-zinc-500 mt-0.5 truncate">Select files to upload</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">Maksimal 500MB per file</p>
               </div>
             </button>
             <button onClick={onUploadFolderClick || onUploadClick} className="p-3.5 bg-[#0a0a1a]/60 hover:bg-[#0a0a1a] rounded-xl border border-[#1e1e5a]/40 hover:border-indigo-500/50 transition-all flex flex-col justify-between text-left group focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -146,7 +139,7 @@ export function ExecutiveDashboard({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-200 truncate whitespace-nowrap">Upload Folder</p>
-                <p className="text-[10px] text-zinc-500 mt-0.5 truncate">Batch directory upload</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">Upload a whole folder</p>
               </div>
             </button>
             <button onClick={onNewFolderClick} className="p-3.5 bg-[#0a0a1a]/60 hover:bg-[#0a0a1a] rounded-xl border border-[#1e1e5a]/40 hover:border-indigo-500/50 transition-all flex flex-col justify-between text-left group focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -155,7 +148,7 @@ export function ExecutiveDashboard({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-200 truncate whitespace-nowrap">New Folder</p>
-                <p className="text-[10px] text-zinc-500 mt-0.5 truncate">Create directory</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">Create a folder</p>
               </div>
             </button>
             <button onClick={onSharedLinksClick} className="p-3.5 bg-[#0a0a1a]/60 hover:bg-[#0a0a1a] rounded-xl border border-[#1e1e5a]/40 hover:border-indigo-500/50 transition-all flex flex-col justify-between text-left group focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -164,7 +157,7 @@ export function ExecutiveDashboard({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-200 truncate whitespace-nowrap">Shared Links</p>
-                <p className="text-[10px] text-zinc-500 mt-0.5 truncate">Manage public access</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">Files you shared</p>
               </div>
             </button>
           </div>
@@ -173,7 +166,7 @@ export function ExecutiveDashboard({
         {/* Recent Activity */}
         <div className="col-span-12 lg:col-span-8 rounded-3xl bg-[#141432]/30 ring-1 ring-white/5 border border-[#1e1e5a]/30 p-6 flex flex-col h-full">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-base font-medium text-zinc-200" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Recent activity</h3>
+            <h3 className="text-base font-medium text-zinc-200" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Recently changed</h3>
           </div>
           <div className="rounded-2xl bg-[#141432]/20 ring-1 ring-white/5 overflow-hidden">
             {recentFiles.length > 0 ? (
@@ -200,7 +193,7 @@ export function ExecutiveDashboard({
               </div>
             ) : (
               <div className="p-10 text-center">
-                <p className="text-sm text-zinc-400">No recent activity. Upload files to see them here.</p>
+                <p className="text-sm text-zinc-400">No files yet.</p>
               </div>
             )}
           </div>

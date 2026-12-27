@@ -9,8 +9,8 @@
  * raw_ref alone (client-writable) proves nothing.
  */
 import {
-  applyCors, json, requireUser, rateLimited, botTokens, channelForFile,
-  readBody, signChunk, supabaseAsCaller,
+  applyCors, json, requireUser, rateLimited, poolOrder, botAcquire, botRelease, botSuccess, botFailure, channelForFile,
+  readBody, signChunk, supabaseAsCaller, sleep, MAX_FILE_BYTES,
 } from '../_lib.js';
 
 export const config = { api: { bodyParser: false } };
@@ -35,8 +35,12 @@ export default async function handler(req: any, res: any) {
     return json(res, 400, { error: 'Invalid file name encoding' });
   }
   const partIndex = Number(req.headers['x-part-index'] || 0);
-  if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 100000) {
+  if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 1000) {
     return json(res, 400, { error: 'Invalid part index' });
+  }
+  const fileSize = Number(req.headers['x-file-size'] || 0);
+  if (fileSize > MAX_FILE_BYTES) {
+    return json(res, 413, { error: 'File too large (max 500MB per file)' });
   }
   const nodeId = String(req.headers['x-node-id'] || '');
   if (nodeId && !UUID_RE.test(nodeId)) {
@@ -51,13 +55,14 @@ export default async function handler(req: any, res: any) {
   }
   if (!body.length) return json(res, 400, { error: 'Empty chunk' });
 
-  const tokens = botTokens();
-  if (!tokens.length) return json(res, 500, { error: 'Storage not configured' });
+  const bots = poolOrder(partIndex);
+  if (!bots.length) return json(res, 500, { error: 'Storage not configured' });
   const channelId = channelForFile(filename, req.headers['x-file-type'] as string);
   const partName = `${filename}.part${partIndex}`;
 
   let lastError = '';
-  for (const token of tokens) {
+  for (const { token, index: botIndex } of bots) {
+    botAcquire(botIndex);
     try {
       const form = new FormData();
       form.append('chat_id', channelId);
@@ -96,6 +101,8 @@ export default async function handler(req: any, res: any) {
             console.error('[storage/upload] registry write failed:', e?.message);
           }
         }
+        botSuccess(botIndex);
+        botRelease(botIndex);
         return json(res, 200, {
           version: 2,
           partIndex,
@@ -105,10 +112,19 @@ export default async function handler(req: any, res: any) {
           chunkSize: body.length,
           signature,
           registered,
+          botIndex,
         });
       }
       lastError = data?.description || `HTTP ${tg.status}`;
+      botFailure(botIndex, tg.status, Number(data?.parameters?.retry_after || 0));
+      botRelease(botIndex);
+      if (tg.status === 429) {
+        const retryAfter = Number(data?.parameters?.retry_after || 1);
+        await sleep(Math.min(Math.max(retryAfter, 1), 3) * 1000);
+      }
     } catch (e: any) {
+      botFailure(botIndex);
+      botRelease(botIndex);
       lastError = e?.message || 'network error';
     }
   }

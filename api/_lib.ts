@@ -104,6 +104,27 @@ export function botTokens(): string[] {
   return [...new Set(names.map((n) => process.env[n]?.trim()).filter(Boolean) as string[])];
 }
 
+/**
+ * Bot rotation: start at a seed-derived offset so consecutive chunks
+ * (seed = partIndex) spread across all bots instead of hammering the
+ * first one. Remaining bots follow in order as fallbacks.
+ * Returns [token, botIndex] pairs; botIndex is safe to log/return.
+ */
+export function rotatedBots(seed: number): Array<{ token: string; index: number }> {
+  const tokens = botTokens();
+  if (!tokens.length) return [];
+  const start = ((Math.trunc(seed) % tokens.length) + tokens.length) % tokens.length;
+  return tokens.map((_, i) => {
+    const index = (start + i) % tokens.length;
+    return { token: tokens[index], index };
+  });
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Max total file size accepted by the app (chunked at 3.5MB). */
+export const MAX_FILE_BYTES = 500 * 1024 * 1024;
+
 export function telegramApiCreds(): { apiId: number; apiHash: string } {
   return {
     apiId: Number(env('TELEGRAM_API_ID')) || 0,
@@ -276,4 +297,75 @@ export function chunkAuthorized(
         verifyChunkSignature(ownerId, chunk, r.signature)),
   );
   return !!row;
+}
+
+
+/**
+ * Bot pool load balancer (per serverless instance; state resets on cold
+ * start, which is fine: rotation seed still spreads chunks across bots).
+ * Picks least-loaded healthy bot first, round-robin seed as tiebreak,
+ * circuit-breaks a bot after repeated errors / 429 with cooldown.
+ */
+interface BotHealth {
+  inFlight: number;
+  success: number;
+  failure: number;
+  consecutiveFailures: number;
+  cooldownUntil: number;
+}
+const botHealth = new Map<number, BotHealth>();
+const BOT_MAX_INFLIGHT = 4;
+
+function healthOf(index: number): BotHealth {
+  let h = botHealth.get(index);
+  if (!h) {
+    h = { inFlight: 0, success: 0, failure: 0, consecutiveFailures: 0, cooldownUntil: 0 };
+    botHealth.set(index, h);
+  }
+  return h;
+}
+
+/** Bots ordered best-first for this chunk: healthy + least loaded. */
+export function poolOrder(seed: number): Array<{ token: string; index: number }> {
+  const now = Date.now();
+  return rotatedBots(seed)
+    .map((b, order) => ({ ...b, order, h: healthOf(b.index) }))
+    .sort((a, b) => {
+      const aCool = a.h.cooldownUntil > now ? 1 : 0;
+      const bCool = b.h.cooldownUntil > now ? 1 : 0;
+      if (aCool !== bCool) return aCool - bCool;
+      const aFull = a.h.inFlight >= BOT_MAX_INFLIGHT ? 1 : 0;
+      const bFull = b.h.inFlight >= BOT_MAX_INFLIGHT ? 1 : 0;
+      if (aFull !== bFull) return aFull - bFull;
+      if (a.h.inFlight !== b.h.inFlight) return a.h.inFlight - b.h.inFlight;
+      return a.order - b.order;
+    })
+    .map(({ token, index }) => ({ token, index }));
+}
+
+export function botAcquire(index: number) { healthOf(index).inFlight += 1; }
+export function botRelease(index: number) {
+  const h = healthOf(index);
+  h.inFlight = Math.max(0, h.inFlight - 1);
+}
+export function botSuccess(index: number) {
+  const h = healthOf(index);
+  h.success += 1;
+  h.consecutiveFailures = 0;
+}
+export function botFailure(index: number, status?: number, retryAfterSec?: number) {
+  const h = healthOf(index);
+  h.failure += 1;
+  h.consecutiveFailures += 1;
+  if (status === 429) {
+    h.cooldownUntil = Date.now() + Math.min(Math.max(retryAfterSec || 5, 1), 60) * 1000;
+  } else if (status === 401 || status === 403 || h.consecutiveFailures >= 3) {
+    h.cooldownUntil = Date.now() + 60 * 1000;
+  }
+}
+export function botPoolMetrics() {
+  return [...botHealth.entries()].map(([index, h]) => ({
+    index, success: h.success, failure: h.failure, inFlight: h.inFlight,
+    coolingDown: h.cooldownUntil > Date.now(),
+  }));
 }

@@ -12,7 +12,7 @@
  *  - legacy refs (MTProto message ids): GramJS with a server bot token.
  */
 import {
-  applyCors, json, rateLimited, clientIp, botTokens, telegramApiCreds,
+  applyCors, json, rateLimited, clientIp, botTokens, rotatedBots, telegramApiCreds,
   supabaseAsCaller, readJson, formatBotChatId, requireUser, chunkAuthorized, ADMIN_CHANNEL,
   type RegistryChunk,
 } from '../_lib.js';
@@ -39,7 +39,8 @@ function parseChunks(rawRef: any): Chunk[] {
 
 async function botApiFileBytes(fileId: string, start: number, length: number): Promise<Buffer> {
   let lastError = '';
-  for (const token of botTokens()) {
+  const seed = [...fileId].reduce((a, c) => a + c.charCodeAt(0), start);
+  for (const { token } of rotatedBots(seed)) {
     try {
       const meta = await fetch(
         `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,

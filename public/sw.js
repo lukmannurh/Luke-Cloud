@@ -70,7 +70,7 @@ function createStream (port) {
   })
 }
 
-self.onfetch = event => {
+self.addEventListener('fetch', event => {
   const url = event.request.url
 
   // this only works for Firefox
@@ -126,4 +126,53 @@ self.onfetch = event => {
   event.respondWith(new Response(stream, { headers: responseHeaders }))
 
   port.postMessage({ debug: 'Download started' })
-}
+})
+
+// ---- Luke Cloud PWA: cache app shell/static only ----
+// Never cache API, auth, Supabase, or private files.
+const PWA_CACHE = 'luke-cloud-shell-v1'
+const PWA_PRECACHE = ['/offline.html', '/manifest.webmanifest',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png']
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(PWA_CACHE).then(c => c.addAll(PWA_PRECACHE)).catch(() => {}))
+})
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys => Promise.all(
+      keys.filter(k => k.startsWith('luke-cloud-shell-') && k !== PWA_CACHE)
+          .map(k => caches.delete(k))))
+  )
+})
+
+self.addEventListener('fetch', event => {
+  const req = event.request
+  if (req.method !== 'GET') return
+  const url = new URL(req.url)
+  if (url.origin !== self.location.origin) return
+  if (url.pathname.startsWith('/api/')) return
+
+  if (req.mode === 'navigate') {
+    // Network first so deploys and auth state are always fresh.
+    event.respondWith(fetch(req).catch(() => caches.match('/offline.html')))
+    return
+  }
+
+  const isStatic = url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/offline.html' ||
+    url.pathname === '/favicon.ico'
+  if (!isStatic) return
+
+  event.respondWith(
+    caches.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) {
+        const copy = res.clone()
+        caches.open(PWA_CACHE).then(c => c.put(req, copy)).catch(() => {})
+      }
+      return res
+    }))
+  )
+})
