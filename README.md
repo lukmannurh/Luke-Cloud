@@ -79,6 +79,11 @@ must be treated as compromised forever.
 4. Redeploy (Deployments → ⋯ → Redeploy) so functions pick up new env.
 5. Test one small upload and download in the app.
 
-Signup is invite-only: `SIGNUP_INVITE_CODE` (server env) is checked by
-the Supabase before-user-created hook (`/api/signup-hook`). Change the
-code in Vercel env + redeploy to rotate it.
+Signup is invite-only with **one-time codes**: the owner generates a
+code per person (Flint runs the local invite script), each code works
+for exactly one new account and expires after 7 days. Only the
+SHA-256 hash is stored (`public.invite_codes`); the Supabase
+before-user-created hook (`/api/signup-hook`) consumes the code
+atomically, so it cannot be reused. There is no shared static code;
+`SIGNUP_INVITE_CODE` is no longer read and can be deleted from Vercel
+env.
