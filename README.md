@@ -1,8 +1,7 @@
 # Luke Cloud
 
-Private file storage for family and friends, as an installable web app
-(PWA). Files are stored as documents in private Telegram groups; file
-metadata (names, folders, owners) is stored in Supabase Postgres.
+Private cloud storage for family and friends, as an installable web app
+(PWA) with file sharing, previews, and offline support.
 
 Live: https://luke-cloud.vercel.app
 
@@ -15,18 +14,14 @@ Live: https://luke-cloud.vercel.app
   and automatic per-chunk retry; 0-byte files are supported
 - Large downloads stream to disk where the browser supports it
   (File System Access or a service-worker stream), in 4 MB segments
-- Drive-style preview: images with zoom and previous/next, MP4/WebM
-  video and audio streamed with HTTP Range seeking (no whole-file
-  download), PDF with page navigation and zoom, text/Markdown/CSV/
-  JSON (first 256 KB), and documents/archives as info + download.
-  Unsupported formats show a clear message
-- Trash: deleted items can be restored for 30 days, then they are
-  permanently deleted; sharing stops as soon as an item is trashed
-- Six-bot Telegram pool: chunks are spread across bots
-  (least-loaded first); a bot that hits a rate limit is rested and
-  its chunk moves to another bot
-- Five storage groups by file type: Docs, Images, Videos,
-  Compressed, and 101 (everything else)
+- Drive-style preview for images, video, audio, PDF, and text
+  files, with zoom, seeking, and page navigation where relevant
+- Trash with 30-day restore
+- Pooled uploads: chunks are spread across workers
+  (least-loaded first); a rate-limited worker is rested and its
+  chunk moves to another worker
+- Files are organized by type: documents, images, videos,
+  archives, and everything else
 - Invite-only registration: one-time invite codes, one account per
   code, codes expire after 7 days. New Google accounts stay pending
   (no file access) until they enter a one-time invite code
@@ -36,37 +31,20 @@ Live: https://luke-cloud.vercel.app
 - Share links per file or folder: random capability tokens (only the
   hash is stored), 30-day expiry, rotation on re-share, revocable
   for a whole folder subtree
-- Optional client-side end-to-end encryption per file (AES-GCM,
-  PBKDF2 passphrase that never leaves the device); server and
-  Telegram only store ciphertext
+- Optional client-side encryption per file (AES-GCM, PBKDF2
+  passphrase that never leaves the device)
 - English and Bahasa Indonesia interface, light and dark themes
   (default follows the system)
 - PWA: installable on a phone home screen, with an offline page
 
-## Security and limitations
+## Security
 
-- Files are plaintext on Telegram servers **unless** you enable
-  encryption before upload. Encrypted files hide content, but the
-  file name and approximate size stay visible, and a forgotten
-  passphrase cannot be recovered. See [PRIVACY.md](PRIVACY.md).
-- Telegram bot tokens exist only on the server (Vercel environment
-  variables) and never reach the browser bundle.
-- Every file chunk is signed by the server (HMAC) and recorded in a
-  registry. A forged chunk reference cannot be used to read or
-  delete another user's file.
-- The database uses row-level security: a user can access only their
-  own files and folders, plus items another user has shared.
-- Recovery codes are shown once, stored only as a SHA-256 hash, work
-  once, and are rate-limited. Resetting a password revokes all
-  existing sessions for that account.
-- This depends on Telegram. If a bot is removed from a group or
-  Telegram changes Bot API rules, uploads and downloads can stop.
-  There is no service-level agreement.
-- Telegram Bot API limits are 50 MB per sent document and 20 MB per
-  downloaded file; 3.5 MB chunks stay well below both.
-- A daily server cron purges Trash older than 30 days for all
-  users, removes pending accounts that never activated, and revokes
-  expired share links.
+- Optional per-file AES-GCM encryption is available before upload.
+  A forgotten passphrase cannot be recovered. See
+  [PRIVACY.md](PRIVACY.md).
+- Storage credentials stay on the server. Row-level security
+  limits each user to their own files and items shared with them.
+- Invite and recovery codes are single-use and stored as hashes.
 
 ## How to use
 

@@ -12,7 +12,7 @@ passwords in a report.
 
 - Registration is invite-only; invite codes are one-time, expire
   after 7 days, and are stored only as hashes.
-- Telegram bot tokens are server-only environment variables and are
+- Storage credentials are server-only environment variables and are
   never present in the browser bundle.
 - File chunks are HMAC-signed by the server and checked against a
   registry before download or deletion.
@@ -23,9 +23,8 @@ passwords in a report.
 - Recovery codes are single-use, stored only as SHA-256 hashes,
   rate-limited, and lock after repeated wrong attempts. A password
   reset revokes all existing sessions.
-- Files are plaintext unless encrypted before upload (AES-GCM,
-  passphrase never leaves the device); see PRIVACY.md. Reports that
-  restate this documented limitation are not vulnerabilities.
+- Optional per-file encryption (AES-GCM) keeps the passphrase on the
+  device; see PRIVACY.md for the data-handling details.
 
 ## Supported versions
 
