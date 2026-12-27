@@ -4,7 +4,7 @@ import { uploadService } from './lib/services/upload.service';
 import { downloadService } from './lib/services/download.service';
 import { vfsService } from './lib/services/vfs.service';
 import { ensureUserExistsInDB } from './lib/services/vfs.supabase.service';
-import { LogOut, LayoutDashboard, Folder, HardDrive, Plus, User, Trash2 } from 'lucide-react';
+import { LogOut, LayoutDashboard, Folder, HardDrive, Plus, User, Trash2, ShieldCheck } from 'lucide-react';
 import logoAsset from './assets/logo.webp';
 
 import { BetterAuthForm } from './components/auth/BetterAuthForm';
@@ -28,8 +28,9 @@ const StorageNodes = lazy(() => import('./components/dashboard/StorageNodes').th
 const ProfileView = lazy(() => import('./components/profile/ProfileView').then(m => ({ default: m.ProfileView })));
 const TrashView = lazy(() => import('./components/trash/TrashView').then(m => ({ default: m.TrashView })));
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
+const AdminView = lazy(() => import('./components/admin/AdminView').then(m => ({ default: m.AdminView })));
 
-type View = 'dashboard' | 'vfs' | 'nodes' | 'profile' | 'trash';
+type View = 'dashboard' | 'vfs' | 'nodes' | 'profile' | 'trash' | 'admin';
 
 const Sidebar = ({
   activeUser,
@@ -42,7 +43,8 @@ const Sidebar = ({
   onNavigateView,
   setToastMessage,
   setIsUserAuthenticated,
-  allFlattenedNodes = []
+  allFlattenedNodes = [],
+  isAdmin = false
 }: any) => {
   const { t, formatSize } = usePreferences();
 
@@ -160,6 +162,18 @@ const Sidebar = ({
             <span className={`text-sm whitespace-nowrap transition-opacity duration-200 ${isSidebarCollapsed ? 'md:opacity-0 md:w-0' : 'opacity-100'}`}>{t('trash')}</span>
           </button>
 
+          {isAdmin && (
+          <button
+            onClick={() => { if (onNavigateView) { onNavigateView('admin'); } else { setCurrentView('admin'); } setIsMobileMenuOpen(false); }}
+            className={`flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-lg transition-colors font-medium overflow-hidden group relative z-10
+              ${currentView === 'admin' ? 'text-indigo-400 border-l-2 border-indigo-500' : 'text-zinc-400 hover:text-zinc-100 hover:bg-surface-2/50 border-l-2 border-transparent'}`}
+            title="Admin"
+          >
+            <ShieldCheck className="w-5 h-5 shrink-0" />
+            <span className={`text-sm whitespace-nowrap transition-opacity duration-200 ${isSidebarCollapsed ? 'md:opacity-0 md:w-0' : 'opacity-100'}`}>Admin</span>
+          </button>
+          )}
+
         </nav>
         
         {/* Storage summary and account */}
@@ -268,11 +282,17 @@ export default function App() {
   const [isUserAuthenticated, setIsUserAuthenticated] = useState<boolean>(false);
   const [activeUser, setActiveUser] = useState<any>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
   
   
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [accountStatus, setAccountStatus] = useState<'active' | 'pending' | null>(null);
   const hasUpsertedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isUserAuthenticated) { setIsAdmin(false); return; }
+    supabase.rpc('is_admin').then(({ data }) => setIsAdmin(data === true));
+  }, [isUserAuthenticated, activeUser?.id]);
 
   useEffect(() => {
     const path = window.location.pathname;
@@ -431,6 +451,7 @@ export default function App() {
     if (path.includes('storage') || path.includes('nodes')) return 'nodes';
     if (path.includes('trash')) return 'trash';
     if (path.includes('profile')) return 'profile';
+    if (path.includes('admin')) return 'admin';
     return 'vfs'; // Default fallback to My Drive / Files
   };
 
@@ -470,6 +491,7 @@ export default function App() {
       : currentView === 'profile' ? `${t('profile')} - Luke Cloud`
       : currentView === 'trash' ? `${t('trash')} - Luke Cloud`
       : currentView === 'nodes' ? `${t('storage')} - Luke Cloud`
+      : currentView === 'admin' ? 'Admin - Luke Cloud'
       : 'Luke Cloud';
   }, [currentView, t]);
 
@@ -966,6 +988,7 @@ export default function App() {
           setToastMessage={setToastMessage}
           setIsUserAuthenticated={setIsUserAuthenticated}
           allFlattenedNodes={allFlattenedNodes}
+          isAdmin={isAdmin}
         />
         <main className={`flex-1 overflow-y-auto transition-all duration-200 ease-in-out ${isSidebarCollapsed ? 'md:ml-[68px]' : 'md:ml-64'} ml-0 bg-base flex flex-col pb-20 md:pb-6`}>
           <div className="w-full flex-1 min-w-0 pl-6 lg:pl-8 pr-6 lg:pr-8 py-4 md:py-6 space-y-6">
@@ -1316,6 +1339,11 @@ export default function App() {
               <TrashView onChanged={() => loadDirectory(currentFolderId)} />
             </Suspense>
           )}
+          {currentView === 'admin' && isAdmin && (
+            <Suspense fallback={null}>
+              <AdminView />
+            </Suspense>
+          )}
           {currentView === 'profile' && (
             <Suspense fallback={null}>
               <ProfileView
@@ -1412,6 +1440,7 @@ export default function App() {
           ['nodes', HardDrive, t('storage')],
           ['trash', Trash2, t('trash')],
           ['profile', User, t('profile')],
+          ...(isAdmin ? [['admin', ShieldCheck, 'Admin']] as const : []),
         ] as const).map(([view, Icon, label]) => (
           <button
             key={view}
