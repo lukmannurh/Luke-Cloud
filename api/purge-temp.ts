@@ -22,7 +22,7 @@ export default async function handler(req: any, res: any) {
   for (const item of items) {
     const channelId = formatBotChatId(String(item.channelId || ''));
     if (!STORAGE_CHANNELS.has(channelId)) { failed += (item.messageIds || []).length; continue; }
-    const ids: number[] = [...new Set((item.messageIds || []).map(Number).filter((n: number) => n > 0))];
+    const ids: number[] = [...new Set<number>((item.messageIds || []).map((n: any) => Number(n)).filter((n: number) => n > 0))];
     for (let i = 0; i < ids.length; i += 100) {
       const batch = ids.slice(i, i + 100);
       let ok = false;
