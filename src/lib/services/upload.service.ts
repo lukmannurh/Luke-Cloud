@@ -256,6 +256,7 @@ export class UploadService {
         channelId: data.channelId,
         chunkSize: data.chunkSize,
         signature: data.signature,
+        sha256: data.chunkSha256,
       } as TelegramChunk);
       if (onProgress) {
         const done = Math.min(file.size, start + blob.size);

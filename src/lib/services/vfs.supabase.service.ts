@@ -158,6 +158,7 @@ class VFSService {
       path: row.path,
       parentId: (row.parent_id && row.parent_id !== 'root') ? row.parent_id : 'root',
       userId: row.user_id,
+      isShared: !!row.is_shared,
       size: Number(row.size) || 0,
       telegramChannelId: row.telegram_channel_id || rawRefObj?.channelId || null,
       googleDriveFileId: rawRefObj?.googleDriveFileId || null,

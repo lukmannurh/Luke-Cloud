@@ -313,8 +313,27 @@ export function FileExplorer({
                 }}
                 className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
               >
-                <Link className="w-4 h-4" /> Share link
+                <Link className="w-4 h-4" /> {node.isShared ? 'Copy public link' : 'Share link'}
               </DropdownMenu.Item>
+              {node.isShared && (
+                <DropdownMenu.Item
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    try {
+                      const { error } = await supabase.from('vfs_nodes').update({ is_shared: false }).eq('id', node.id);
+                      if (error) throw error;
+                      setToastMessage('Sharing stopped. The public link no longer works.');
+                    } catch (err) {
+                      console.error('Failed to stop sharing', err);
+                      setToastMessage('Failed to stop sharing. Try again.');
+                    }
+                    setTimeout(() => setToastMessage(null), 3000);
+                  }}
+                  className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
+                >
+                  <Link className="w-4 h-4" /> Stop sharing
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item 
                 onClick={(e) => { e.stopPropagation(); setInfoNode(node); }}
                 className="w-full text-left px-4 py-2.5 hover:bg-[#1e1e5a]/40 text-zinc-300 transition-colors flex items-center gap-2 border-t border-[#1e1e5a]/40 cursor-pointer outline-none"

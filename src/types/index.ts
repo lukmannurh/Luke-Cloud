@@ -94,6 +94,8 @@ export interface VFSNode {
   blocks?: any;
   telegramFileId?: string | number | null;
   telegram_file_id?: string | number | null;
+  userId?: string;
+  isShared?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -8,6 +8,7 @@
  * The signature + registry are what later authorize download/delete;
  * raw_ref alone (client-writable) proves nothing.
  */
+import { createHash } from 'crypto';
 import {
   applyCors, json, requireUser, rateLimited, poolOrder, botAcquire, botRelease, botSuccess, botFailure, channelForFile,
   readBody, signChunk, supabaseAsCaller, sleep, MAX_FILE_BYTES,
@@ -113,6 +114,7 @@ export default async function handler(req: any, res: any) {
           signature,
           registered,
           botIndex,
+          chunkSha256: createHash('sha256').update(body).digest('hex'),
         });
       }
       lastError = data?.description || `HTTP ${tg.status}`;
