@@ -4,15 +4,17 @@ Luke Cloud is a private, invite-only file storage app.
 
 ## What is stored, and where
 
-- **File contents** are stored with the configured storage provider.
-  Optional per-file encryption can be enabled before upload; without
-  it, the storage provider can technically access file contents.
+- **File contents** are stored as documents in private Telegram
+  groups, on Telegram's servers. Files are not end-to-end encrypted
+  unless you encrypt them before upload (then only ciphertext is stored);
+  Telegram can technically access them, as can anyone who controls
+  the bots or the groups.
 - **File metadata** (file and folder names, sizes, owners, sharing
-  state, trash state) is stored in the app database.
+  state, trash state) is stored in Supabase Postgres.
 - **Account data** (username, display name, email where provided,
-  password hash, language and theme preferences) is stored in the
-  auth service and app database. Passwords are stored only as
-  hashes.
+  password hash, language and theme preferences) is stored in
+  Supabase Auth and Postgres. Passwords are stored only as hashes
+  by Supabase Auth.
 - **Recovery codes** are stored only as SHA-256 hashes. The code
   itself is shown once when generated.
 - **Invite codes** are stored only as hashes.
@@ -35,6 +37,6 @@ moves the item to Trash. Share links are not listed publicly.
 
 Deleting an item moves it to Trash for 30 days. Permanent deletion
 (from Trash, or by the daily server purge after 30 days) removes
-the stored chunks and the metadata rows. Copies made by other
-users, and anything the storage provider retains after deletion,
-are outside this app's control.
+the Telegram chunk messages and the metadata rows. Copies made by
+other users, and anything Telegram retains on its own servers after
+message deletion, are outside this app's control.

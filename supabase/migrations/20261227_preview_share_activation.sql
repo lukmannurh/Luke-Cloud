@@ -299,16 +299,16 @@ begin
      and coalesce(n.is_deleted,false)=false and public.is_active_user(s.owner_id);
   if v_root is null then return; end if;
   return query
-  with recursive tree as (
+  with recursive tree(node_id) as (
     select n.id from public.vfs_nodes n where n.id=v_root
     union all
-    select c.id from public.vfs_nodes c join tree t on c.parent_id=t.id
+    select c.id from public.vfs_nodes c join tree t on c.parent_id=t.node_id
      where c.user_id=v_owner and coalesce(c.is_deleted,false)=false
   )
   select n.id, n.user_id, n.name, n.size, n.is_folder, coalesce(n.is_deleted,false),
          n.telegram_channel_id, n.raw_ref, n.mime_type
     from public.vfs_nodes n
-   where n.id=p_node_id and n.id in (select id from tree)
+   where n.id=p_node_id and n.id in (select tree.node_id from tree)
      and coalesce(n.is_deleted,false)=false;
 end;
 $$;

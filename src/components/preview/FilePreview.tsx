@@ -376,7 +376,7 @@ export function FilePreview({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4"
+    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4"
       role="dialog" aria-modal="true" aria-label={`${t('preview')}: ${node.name}`}>
       <div className="bg-surface-2 w-full max-w-5xl shadow-2xl flex flex-col max-h-dvh sm:max-h-[92dvh] sm:rounded-2xl border border-border-subtle/40">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border-subtle/40 shrink-0">
