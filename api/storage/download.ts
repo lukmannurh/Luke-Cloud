@@ -96,13 +96,13 @@ async function gramClient(): Promise<any> {
 }
 
 async function legacyBytesViaCopy(channelId: string, messageId: number, start: number, length: number): Promise<Buffer> {
-  // Legacy chunks have no Bot API file_id, only a message id. Copy the
+  // Legacy chunks have no Bot API file_id, only a message id. Forward the
   // message to the admin channel to obtain a file_id, download the
   // segment, then delete the copy. Needs no MTProto credentials.
   let lastError = '';
   for (const token of botTokens()) {
     try {
-      const copy = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
+      const copy = await fetch(`https://api.telegram.org/bot${token}/forwardMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -125,7 +125,7 @@ async function legacyBytesViaCopy(channelId: string, messageId: number, start: n
       try {
         return await botApiFileBytes(fileId, start, length);
       } finally {
-        // Best-effort cleanup of the temporary copy.
+        // Best-effort cleanup of the temporary forward.
         fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -136,14 +136,14 @@ async function legacyBytesViaCopy(channelId: string, messageId: number, start: n
       lastError = e?.message || 'network error';
     }
   }
-  throw new Error(`Legacy copy download failed: ${lastError}`);
+  throw new Error(`Legacy forward download failed: ${lastError}`);
 }
 
 async function legacyBytes(channelId: string, messageId: number, start: number, length: number): Promise<Buffer> {
   try {
     return await legacyBytesViaCopy(channelId, messageId, start, length);
   } catch (copyError: any) {
-    console.error('[storage/download] legacy copy path failed, trying MTProto:', copyError?.message);
+    console.error('[storage/download] legacy forward path failed, trying MTProto:', copyError?.message);
   }
   const client = await gramClient();
   const target = formatBotChatId(channelId);
