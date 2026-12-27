@@ -147,9 +147,12 @@ export class UploadService {
     };
     if (doneBytes > 0) report();
 
-    const missing = chunks
-      .map((chunk, i) => (chunk ? -1 : i))
-      .filter((i) => i >= 0);
+    // NB: chunks is sparse; Array.map skips holes, so build the
+    // missing list with an explicit loop.
+    const missing: number[] = [];
+    for (let i = 0; i < totalParts; i++) {
+      if (!chunks[i]) missing.push(i);
+    }
     let cursor = 0;
     let failure: Error | null = null;
 
@@ -179,9 +182,17 @@ export class UploadService {
               },
               body: blob,
             });
-            data = await res.json().catch(() => ({} as any));
-            if (res.ok) break;
-            lastError = data.error || `HTTP ${res.status}`;
+            data = await res.json().catch(() => null);
+            // A 200 with an empty/null/malformed body (proxy or
+            // function hiccup) must retry, never crash reading
+            // fields of null and never surface a raw TypeError.
+            if (res.ok && data && Number(data.messageId) > 0 && data.fileId && data.channelId) break;
+            if (res.ok) {
+              lastError = 'empty storage response';
+              data = null;
+              continue;
+            }
+            lastError = data?.error || `HTTP ${res.status}`;
             data = null;
             if (res.status === 429) {
               retryAfterMs = Math.min(30, Math.max(1,

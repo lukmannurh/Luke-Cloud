@@ -7,10 +7,12 @@ const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ def
 import { downloadService } from '../../lib/services/download.service';
 import { effectiveSize } from '../../lib/crypto';
 
+let trashCache: VFSNode[] | null = null;
+
 export function TrashView({ onChanged }: { onChanged?: () => void }) {
   const { t, formatSize, formatDate } = usePreferences();
-  const [items, setItems] = useState<VFSNode[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<VFSNode[]>(trashCache || []);
+  const [loading, setLoading] = useState(trashCache === null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [now] = useState(() => Date.now());
@@ -18,7 +20,8 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
   const [previewNode, setPreviewNode] = useState<VFSNode | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // Cached items stay on screen; refresh happens behind them.
+    if (trashCache === null) setLoading(true);
     try {
       const trashed = await vfsService.loadTrash();
       const ids = new Set(trashed.map((n) => n.id));
@@ -26,6 +29,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       const roots = trashed
         .filter((n) => !n.parentId || n.parentId === 'root' || !ids.has(n.parentId))
         .sort((a, b) => new Date(b.deletedAt || 0).getTime() - new Date(a.deletedAt || 0).getTime());
+      trashCache = roots;
       setItems(roots);
     } catch (err: any) {
       setMessage({ ok: false, text: t('actionFailed', { error: err?.message || '' }) });

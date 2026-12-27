@@ -116,7 +116,7 @@ export const translations = {
     storageNote: 'Files are stored on Telegram servers.',
     // Upload / download
     uploading: 'Uploading...', pending: 'Pending...', complete: 'Complete',
-    uploadFailed: 'Upload failed', downloadFailed: 'Download failed',
+    uploadFailed: 'Upload failed', uploadFailedGeneric: 'Upload failed. Check your connection and try again; re-selecting the same file resumes where it stopped.', downloadFailed: 'Download failed',
     transferComplete: 'Transfer complete', transferFailed: 'Transfer failed',
     transferring: 'Transferring {name}...', fetching: 'Fetching {name}',
     downloading: 'Downloading...', activeUpload: 'Active upload',
@@ -308,7 +308,7 @@ export const translations = {
     transfers: 'Transfer', root: 'Utama',
     storageNote: 'File disimpan di server Telegram.',
     uploading: 'Mengunggah...', pending: 'Menunggu...', complete: 'Selesai',
-    uploadFailed: 'Unggah gagal', downloadFailed: 'Unduh gagal',
+    uploadFailed: 'Unggah gagal', uploadFailedGeneric: 'Unggah gagal. Periksa koneksi lalu coba lagi; memilih file yang sama akan melanjutkan dari titik berhenti.', downloadFailed: 'Unduh gagal',
     transferComplete: 'Transfer selesai', transferFailed: 'Transfer gagal',
     transferring: 'Mentransfer {name}...', fetching: 'Mengambil {name}',
     downloading: 'Mengunduh...', activeUpload: 'Unggahan aktif',

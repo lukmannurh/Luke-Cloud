@@ -29,6 +29,7 @@ export function parseParts(node: any): TelegramChunkInfo[] {
   const extract = (arr: any[]): TelegramChunkInfo[] =>
     Array.isArray(arr)
       ? arr
+          .filter((c: any) => c && typeof c === 'object')
           .map((c: any, index: number) => ({
             messageId: Number(c.messageId || c.message_id || c.id || 0),
             chunkSize: Number(c.chunkSize || c.chunk_size || c.size || 0),

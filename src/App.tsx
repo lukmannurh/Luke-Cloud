@@ -30,6 +30,20 @@ const TrashView = lazy(() => import('./components/trash/TrashView').then(m => ({
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 const AdminView = lazy(() => import('./components/admin/AdminView').then(m => ({ default: m.AdminView })));
 const ActivationScreen = lazy(() => import('./components/auth/ActivationScreen').then(m => ({ default: m.ActivationScreen })));
+
+/** Instant skeleton while a lazy tab chunk loads (was blank). */
+function ViewSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" aria-busy="true">
+      <div className="h-8 w-40 rounded-lg bg-surface-2 animate-pulse" />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+        {Array.from({ length: 8 }).map((_, i) => (
+          <div key={i} className="h-[140px] rounded-xl bg-surface-2 animate-pulse" />
+        ))}
+      </div>
+    </div>
+  );
+}
 const InstallPrompt = lazy(() => import('./components/InstallPrompt').then(m => ({ default: m.InstallPrompt })));
 
 type View = 'dashboard' | 'vfs' | 'nodes' | 'profile' | 'trash' | 'admin';
@@ -567,6 +581,7 @@ export default function App() {
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [isGridView, setIsGridView] = useState(true);
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
+  const [isFabMenuOpen, setIsFabMenuOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<{title: string, message: string, type: 'success' | 'error' | 'info', actionLabel?: string, onAction?: () => void} | null>(null);
   
   const newMenuRef = useRef<HTMLDivElement>(null);
@@ -668,6 +683,29 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appState, currentFolderId, currentView]);
+
+  // Prefetch the main tab chunks at idle so the first tap on a
+  // mobile tab does not wait for a network fetch. Skipped when the
+  // browser reports data-saver mode.
+  useEffect(() => {
+    if (appState !== 'unlocked') return;
+    if ((navigator as any).connection?.saveData) return;
+    const prefetch = () => {
+      import('./components/dashboard/DashboardView').catch(() => {});
+      import('./components/dashboard/FileExplorer').catch(() => {});
+      import('./components/dashboard/StorageNodes').catch(() => {});
+      import('./components/trash/TrashView').catch(() => {});
+      import('./components/profile/ProfileView').catch(() => {});
+    };
+    const idle = (window as any).requestIdleCallback as
+      ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
+    if (idle) {
+      const handle = idle(prefetch, { timeout: 3000 });
+      return () => (window as any).cancelIdleCallback?.(handle);
+    }
+    const timer = setTimeout(prefetch, 1200);
+    return () => clearTimeout(timer);
+  }, [appState]);
 
   // Keep the navigation cache in step with optimistic updates.
   useEffect(() => {
@@ -864,7 +902,11 @@ export default function App() {
           ...prev,
           [txId]: { ...prev[txId], status: 'error', errorMessage: err.message }
         }));
-        setToastMessage({ title: t('uploadFailed'), message: `${file.name}: ${err.message}`, type: 'error' });
+        const rawMessage = String(err?.message || '');
+        const clearMessage = /cannot read|undefined|null|typeerror|failed to fetch|networkerror/i.test(rawMessage)
+          ? t('uploadFailedGeneric')
+          : rawMessage;
+        setToastMessage({ title: t('uploadFailed'), message: `${file.name}: ${clearMessage}`, type: 'error' });
         setTimeout(() => setToastMessage(null), 4000);
       }
       
@@ -1025,9 +1067,9 @@ export default function App() {
         <main className={`flex-1 overflow-y-auto transition-all duration-200 ease-in-out ${isSidebarCollapsed ? 'md:ml-[68px]' : 'md:ml-64'} ml-0 bg-base flex flex-col pb-20 md:pb-6`}>
           <div className="w-full flex-1 min-w-0 pl-6 lg:pl-8 pr-6 lg:pr-8 py-4 md:py-6 space-y-6">
           {currentView === 'dashboard' && (
-            <div className="flex flex-col gap-6 w-full animate-[fadeIn_0.3s_ease-out]">
+            <div className="flex flex-col gap-6 w-full ">
               <div className="w-full">
-                <Suspense fallback={null}>
+                <Suspense fallback={<ViewSkeleton />}>
                 <DashboardView
                   activeTransfers={activeTransfers}
                   vfsNodes={allFlattenedNodes}
@@ -1063,7 +1105,7 @@ export default function App() {
                 });
 
                 return (
-                    <div className="flex flex-col gap-6 w-full animate-[fadeIn_0.3s_ease-out]">
+                    <div className="flex flex-col gap-6 w-full ">
                       <div className="flex flex-col md:flex-row space-y-2 md:space-y-0 md:space-x-3 w-full items-start md:items-center">
                         {/* + New Button Dropdown */}
                         <div className="relative shrink-0" ref={newMenuRef}>
@@ -1280,7 +1322,7 @@ export default function App() {
                       </div>
 
                       <div className="bg-surface-2/30 border border-border-subtle/40 shadow-sm rounded-xl p-4 sm:p-6 min-h-[500px]">
-                      <Suspense fallback={null}>
+                      <Suspense fallback={<ViewSkeleton />}>
                       <FileExplorer 
                         nodes={sortedNodes}
                         loading={loadingFolder}
@@ -1339,7 +1381,7 @@ export default function App() {
           {currentView === 'nodes' && (
             <div className="flex flex-col gap-6">
               <div className="w-full">
-                <Suspense fallback={null}>
+                <Suspense fallback={<ViewSkeleton />}>
                   <StorageNodes
                     vfsNodes={allFlattenedNodes}
                     onNavigateToFile={handleNavigateToFile}
@@ -1350,17 +1392,17 @@ export default function App() {
             </div>
           )}
           {currentView === 'trash' && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<ViewSkeleton />}>
               <TrashView onChanged={() => loadDirectory(currentFolderId, true)} />
             </Suspense>
           )}
           {currentView === 'admin' && isAdmin && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<ViewSkeleton />}>
               <AdminView />
             </Suspense>
           )}
           {currentView === 'profile' && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<ViewSkeleton />}>
               <ProfileView
                 activeUser={activeUser}
                 vfsNodes={allFlattenedNodes}
@@ -1490,12 +1532,49 @@ export default function App() {
       {currentView === 'vfs' && (
         <button
           type="button"
-          onClick={() => setNewFolderModalOpen(true)}
+          onClick={() => setIsFabMenuOpen(true)}
           className="md:hidden fixed bottom-24 right-4 w-12 h-12 rounded-full bg-indigo-600 text-white shadow-lg flex items-center justify-center z-40"
-          aria-label={t('newFolder')}
+          aria-label={t('new')}
+          aria-haspopup="menu"
         >
           <Plus className="w-5 h-5" />
         </button>
+      )}
+
+      {isFabMenuOpen && (
+        <div className="fixed inset-0 z-[70] bg-black/60 md:hidden" role="dialog" aria-modal="true"
+          onClick={() => setIsFabMenuOpen(false)}>
+          <div
+            className="absolute bottom-0 left-0 right-0 bg-surface-2 rounded-t-3xl border-t border-border-subtle/60 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-overlay/20" />
+            <button type="button"
+              onClick={() => { setIsFabMenuOpen(false); fileInputRef.current?.click(); }}
+              className="w-full flex items-center gap-3 px-3 py-3.5 min-h-[52px] rounded-xl text-left text-zinc-100 font-medium hover:bg-surface-hover">
+              <svg className="w-5 h-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+              {t('uploadFiles')}
+            </button>
+            <button type="button"
+              onClick={() => { setIsFabMenuOpen(false); folderInputRef.current?.click(); }}
+              className="w-full flex items-center gap-3 px-3 py-3.5 min-h-[52px] rounded-xl text-left text-zinc-100 font-medium hover:bg-surface-hover">
+              <svg className="w-5 h-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+              </svg>
+              {t('uploadFolder')}
+            </button>
+            <button type="button"
+              onClick={() => { setIsFabMenuOpen(false); setNewFolderName(''); setNewFolderModalOpen(true); }}
+              className="w-full flex items-center gap-3 px-3 py-3.5 min-h-[52px] rounded-xl text-left text-zinc-100 font-medium hover:bg-surface-hover">
+              <svg className="w-5 h-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+              </svg>
+              {t('newFolder')}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* MODALS */}
@@ -1639,7 +1718,7 @@ export default function App() {
             <span className="text-xs text-slate-400 uppercase tracking-wider font-semibold">{t('maximize')}</span>
           </div>
         ) : (
-          <div className="fixed bottom-4 right-4 z-50 w-80 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl animate-[fadeIn_0.3s_ease-out] overflow-hidden flex flex-col">
+          <div className="fixed bottom-4 right-4 z-50 w-80 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl  overflow-hidden flex flex-col">
             <div className="bg-slate-800 px-4 py-3 flex justify-between items-center shrink-0">
               <h3 className="text-sm font-semibold text-zinc-100">
                 {t('uploadingItems', { count: Object.values(activeUploadsTracker).filter(u => u.status === 'uploading').length })}...
@@ -1734,7 +1813,7 @@ export default function App() {
             <span className="text-xs text-slate-400 uppercase tracking-wider font-semibold">{t('maximize')}</span>
           </div>
         ) : (
-          <div className="fixed top-4 right-4 z-50 w-80 bg-slate-900/95 border border-slate-800 p-4 rounded-xl shadow-2xl animate-[fadeIn_0.3s_ease-out]">
+          <div className="fixed top-4 right-4 z-50 w-80 bg-slate-900/95 border border-slate-800 p-4 rounded-xl shadow-2xl ">
             <div className="flex justify-between items-start mb-2">
               <div className="truncate pr-2 flex-1">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
