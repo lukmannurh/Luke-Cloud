@@ -1,89 +1,93 @@
 # Luke Cloud
 
-Personal cloud storage web app. Files are stored as documents in private
-Telegram channels; metadata (virtual file system) lives in Supabase Postgres.
+Penyimpanan file pribadi untuk keluarga dan teman. Aplikasi web yang bisa
+dipasang sebagai PWA di HP.
 
-## Architecture (post 2026-12-25 security overhaul)
+File disimpan sebagai dokumen di grup Telegram privat. Metadata file
+(nama, folder, pemilik) disimpan di Supabase Postgres.
 
-- **Frontend**: React + Vite + TypeScript. The browser bundle contains no
-  Telegram credentials and no MTProto client.
-- **API** (`api/`, Vercel Functions): all Telegram access is server-side.
-  - `POST /api/storage/upload` — authenticated (Supabase JWT), raw chunk
-    body up to 4MB, stored via Bot API `sendDocument`. The client uploads
-    3.5MB chunks and saves a versioned `raw_ref` (version 2) with Bot API
-    `file_id`s.
-  - `POST /api/storage/download` — segment download (up to 4MB per call).
-    Access is decided by Supabase RLS with the caller's JWT (owner) or
-    anonymously for shared nodes only. Legacy files (MTProto message-id
-    refs) are fetched server-side with GramJS using a server bot token.
-  - `POST /api/storage/delete` — owner-only; deletes chunk messages,
-    then the VFS row.
-  - `POST /api/notify` — authenticated, chat allowlist, rate limited.
-  - Chunk authorization: `raw_ref` is client-writable, so it is never
-    trusted alone. Upload HMAC-signs each chunk (bound to the uploader)
-    and registers it in `storage_chunks` (RLS deny-all; RPC-only access,
-    backfilled from pre-registry `raw_ref` values). Download/delete only
-    serve chunks on the five storage channels that carry a valid server
-    signature for the node owner or a registry row for that node.
-- **Database**: Supabase Postgres with RLS. `vfs_nodes` is owner-only plus
-  shared-node read; `user` rows are own-row only (username checks go through
-  the `username_available` RPC). See `supabase/migrations/`.
+Live: https://luke-cloud.vercel.app
 
-## Honest limits
+## Fitur
 
-- Files are **not end-to-end encrypted**. They are stored on Telegram
-  servers as ordinary documents. Local credential records are encrypted
-  with a per-device key in IndexedDB; that protects only this device.
-- Upload/download move in ~4MB segments through serverless functions, so
-  very large files take many requests. Bot API download of a chunk is
-  capped by Telegram at 20MB per file; chunks are 3.5MB, so this is fine.
-- Telegram channel storage depends on the bots remaining admins of the
-  storage channels. Rotate bot tokens in BotFather if they ever leak and
-  update the server env vars (`TELEGRAM_BOT_TOKEN*`, no `VITE_` prefix).
+- Upload, download, hapus, rename, pindah, dan salin file/folder
+- Maksimal **500MB per file**, diunggah per potongan 3,5MB dengan progres
+  dan retry otomatis per potongan
+- Pool 6 bot Telegram: potongan file dibagi bergantian ke semua bot
+  (least-loaded), bot yang kena limit 429/error diistirahatkan sementara
+  dan potongan dialihkan ke bot lain
+- Lima grup penyimpanan menurut jenis file: Docs, Images, Videos,
+  Compressed, dan 101 (lainnya)
+- Daftar hanya dengan kode undangan sekali pakai. Satu kode untuk satu
+  akun, kedaluwarsa 7 hari
+- Profile: nama tampilan dan ubah password (password lama diverifikasi)
+- Share link publik per file/folder, bisa dimatikan lagi kapan saja
+- PWA: bisa dipasang di layar utama HP, halaman offline sederhana
+- Tampilan mobile-first, responsif dari HP sampai desktop
 
-## Development
+## Keamanan dan batas jujur
+
+- File **tidak terenkripsi end-to-end**. File tersimpan apa adanya
+  (plaintext) di server Telegram. Jangan simpan file yang sangat rahasia.
+- Token bot Telegram hanya ada di server (env Vercel), tidak pernah
+  masuk bundle browser.
+- Setiap potongan file ditandatangani server (HMAC) dan tercatat di
+  registry. Referensi potongan palsu tidak bisa dipakai untuk membaca
+  atau menghapus file orang lain.
+- Database memakai Row Level Security: user hanya bisa mengakses
+  file/folder miliknya, kecuali yang sengaja dibagikan pemiliknya.
+- Bergantung pada Telegram: bila bot dicabut dari grup atau Telegram
+  mengubah aturan Bot API, upload/download bisa berhenti. Ini bukan
+  layanan dengan SLA.
+- Batas Telegram Bot API: kirim dokumen maks 50MB per file dan unduh
+  maks 20MB per file. Potongan 3,5MB membuat keduanya aman.
+- Jalur Play Store: PWA ini bisa dibungkus Trusted Web Activity
+  (Bubblewrap). Syaratnya verifikasi domain (Digital Asset Links) dan
+  akun Google Play Developer berbayar. Belum dirilis ke Play Store.
+
+## Cara pakai
+
+1. Minta kode undangan ke pemilik.
+2. Buka situs, pilih **Create an account**, isi nama, username,
+   password, dan kode undangan.
+3. Login, lalu upload file dari menu **New** atau tombol **+** di HP.
+4. Untuk berbagi: menu titik tiga pada file/folder, **Share link**.
+   Link publik bisa dimatikan lewat **Stop sharing**.
+5. Ubah nama dan password di menu **Profile**.
+
+Login Google dan guest tetap membutuhkan kode undangan untuk akun baru.
+
+## Arsitektur
+
+- **Frontend**: React + Vite + TypeScript, PWA (manifest + service
+  worker yang hanya meng-cache app shell/static, tidak pernah API,
+  auth, atau file privat).
+- **API** (`api/`, Vercel Functions): semua akses Telegram server-side.
+  - `POST /api/storage/upload` — potongan maks 4MB, Bot API
+    `sendDocument`, rotasi pool bot, tanda tangan HMAC per potongan.
+  - `POST /api/storage/download` — unduh per segmen maks 4MB, akses
+    diputuskan RLS (pemilik) atau anonim untuk node yang dibagikan.
+  - `POST /api/storage/delete` — khusus pemilik, hapus pesan potongan
+    lalu baris file.
+  - `POST /api/notify` — notifikasi terautentikasi, allowlist chat.
+- **Database**: Supabase Postgres + RLS. Migrasi di `supabase/migrations/`.
+
+## Menjalankan sendiri
+
+Butuh akun Supabase, Vercel, dan bot Telegram yang jadi admin di lima
+grup penyimpanan.
 
 ```bash
 npm install
-cp .env.example .env   # fill browser-visible values; server secrets stay in Vercel env
-npm run dev
-npm test
-npm run type-check
-npm run lint
-npm run build
+npm run dev     # pengembangan
+npm run build   # type-check + build produksi
+npm test        # unit test
 ```
 
-Deploy: Vercel project `luke-cloud`. Server env vars required:
-`TELEGRAM_BOT_TOKEN*`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`,
-`CRON_SECRET`, plus `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.
-Optional: `CHUNK_SIGNING_SECRET` (chunk HMAC key; defaults to deriving
-from the primary bot token — set it before rotating that token, or
-re-trust registry rows in SQL after rotation).
+Env yang dibutuhkan ada di `.env.example`. Nilai secret hanya diisi di
+Vercel Environment Variables, tidak pernah di-commit, dan tidak pernah
+memakai awalan `VITE_` (variabel `VITE_` masuk bundle publik).
 
-## Rotating Telegram bot tokens
+## Lisensi
 
-Old bot tokens were exposed in the browser bundle before 2026-12-25 and
-must be treated as compromised forever.
-
-1. In BotFather, revoke each old bot token (`/revoke`) and create new
-   tokens. Make sure each bot is still an admin of the five storage
-   groups (Cloud Docs, Cloud Images, Cloud Videos, Cloud Compressed
-   File, Cloud Storage 101).
-2. In the Vercel dashboard: project **luke-cloud** → Settings →
-   Environment Variables. Add the new tokens as server-only variables
-   (Production + Preview), exactly these names:
-   `TELEGRAM_BOT_TOKEN_P`, `TELEGRAM_BOT_TOKEN_W1` … `TELEGRAM_BOT_TOKEN_W5`.
-   Never use a `VITE_` prefix for tokens — that embeds them in the
-   public browser bundle.
-3. Delete the old `VITE_TELEGRAM_BOT_TOKEN*` variables.
-4. Redeploy (Deployments → ⋯ → Redeploy) so functions pick up new env.
-5. Test one small upload and download in the app.
-
-Signup is invite-only with **one-time codes**: the owner generates a
-code per person (Flint runs the local invite script), each code works
-for exactly one new account and expires after 7 days. Only the
-SHA-256 hash is stored (`public.invite_codes`); the Supabase
-before-user-created hook (`/api/signup-hook`) consumes the code
-atomically, so it cannot be reused. There is no shared static code;
-`SIGNUP_INVITE_CODE` is no longer read and can be deleted from Vercel
-env.
+Proyek pribadi. Semua hak dilindungi pemilik repo.
