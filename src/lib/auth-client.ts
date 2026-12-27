@@ -56,6 +56,12 @@ export const authClient = {
         image: session.user.user_metadata?.avatar_url
       };
       
+      // Pending Google accounts must not claim a profile/username.
+      const { data: statusRows } = await supabase.rpc('get_my_account_status');
+      const accountStatus = Array.isArray(statusRows) ? statusRows[0]?.status : null;
+      if (accountStatus !== 'active') {
+        return { data: { user: mappedUser, session, accountStatus: 'pending' }, error: null };
+      }
       let desiredUsername = mappedUser.username || mappedUser.email?.split('@')[0] || `user_${Date.now()}`;
       
       const { data: available } = await supabase.rpc('username_available', { p_username: desiredUsername, p_exclude_id: mappedUser.id });

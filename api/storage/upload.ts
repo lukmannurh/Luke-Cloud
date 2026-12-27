@@ -10,7 +10,7 @@
  */
 import { createHash } from 'crypto';
 import {
-  applyCors, json, requireUser, rateLimited, poolOrder, botAcquire, botRelease, botSuccess, botFailure, channelForFile,
+  applyCors, json, requireActiveUser, isPending, rateLimited, tooMany, poolOrder, botAcquire, botRelease, botSuccess, botFailure, channelForFile,
   readBody, signChunk, supabaseAsCaller, sleep, MAX_FILE_BYTES,
 } from '../_lib.js';
 
@@ -23,11 +23,11 @@ export default async function handler(req: any, res: any) {
   if (applyCors(req, res)) return;
   if (req.method !== 'POST') return json(res, 405, { error: 'Method Not Allowed' });
 
-  const user = await requireUser(req);
+  const user = await requireActiveUser(req);
   if (!user) return json(res, 401, { error: 'Unauthorized' });
-  if (rateLimited(`upload:${user.id}`, 600, 60 * 60 * 1000)) {
-    return json(res, 429, { error: 'Too many uploads, try again later' });
-  }
+  if (isPending(user)) return json(res, 403, { error: 'Account pending activation' });
+  const rlKey = `upload:${user.id}`;
+  if (rateLimited(rlKey, 1200, 60 * 60 * 1000)) return tooMany(res, rlKey);
 
   let filename: string;
   try {
@@ -40,11 +40,11 @@ export default async function handler(req: any, res: any) {
     return json(res, 400, { error: 'Invalid part index' });
   }
   const fileSize = Number(req.headers['x-file-size'] || 0);
-  if (fileSize > MAX_FILE_BYTES) {
+  if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_BYTES) {
     return json(res, 413, { error: 'File too large (max 500MB per file)' });
   }
   const nodeId = String(req.headers['x-node-id'] || '');
-  if (nodeId && !UUID_RE.test(nodeId)) {
+  if (!UUID_RE.test(nodeId)) {
     return json(res, 400, { error: 'Invalid node id' });
   }
 
@@ -55,6 +55,15 @@ export default async function handler(req: any, res: any) {
     return json(res, 413, { error: 'Chunk too large (max 4MB)' });
   }
   if (!body.length) return json(res, 400, { error: 'Empty chunk' });
+  // Server-enforced total: the sum of reserved parts for this node
+  // can never exceed 500 MB, whatever X-File-Size claims.
+  const { data: reserved, error: reserveError } = await supabaseAsCaller(req).rpc(
+    'reserve_upload_part',
+    { p_node_id: nodeId, p_part_index: partIndex, p_size: body.length },
+  );
+  if (reserveError || reserved !== true) {
+    return json(res, 413, { error: 'File too large (max 500MB per file)' });
+  }
 
   const bots = poolOrder(partIndex);
   if (!bots.length) return json(res, 500, { error: 'Storage not configured' });

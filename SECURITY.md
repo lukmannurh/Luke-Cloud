@@ -17,11 +17,14 @@ passwords in a report.
 - File chunks are HMAC-signed by the server and checked against a
   registry before download or deletion.
 - Database access is restricted by row-level security to the owner,
-  plus anonymous read access to items with an active share link.
+  share access needs a random capability token (hash stored,
+  30-day expiry); anonymous listing is not possible. Pending
+  Google accounts have no data access until invite activation.
 - Recovery codes are single-use, stored only as SHA-256 hashes,
   rate-limited, and lock after repeated wrong attempts. A password
   reset revokes all existing sessions.
-- Files are not end-to-end encrypted; see PRIVACY.md. Reports that
+- Files are plaintext unless encrypted before upload (AES-GCM,
+  passphrase never leaves the device); see PRIVACY.md. Reports that
   restate this documented limitation are not vulnerabilities.
 
 ## Supported versions

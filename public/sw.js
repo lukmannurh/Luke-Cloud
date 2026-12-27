@@ -132,9 +132,14 @@ self.addEventListener('fetch', event => {
 // Never cache API, auth, Supabase, or private files. StreamSaver
 // downloads are handled by the fetch listener above; this listener
 // must not respond to them.
-const PWA_CACHE = 'luke-cloud-shell-v2'
-const PWA_PRECACHE = ['/offline.html', '/manifest.webmanifest', '/theme-init.js',
-  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png']
+// Version + precache list are injected at build time by vite.config.ts
+// (hash of the built assets), so every deploy gets a fresh cache.
+const PWA_CACHE = 'luke-cloud-shell-__LUKE_VERSION__'
+const PWA_PRECACHE_RAW = '__LUKE_PRECACHE__'
+const PWA_PRECACHE = PWA_PRECACHE_RAW.startsWith('[')
+  ? JSON.parse(PWA_PRECACHE_RAW)
+  : ['/offline.html', '/offline.js', '/manifest.webmanifest', '/theme-init.js',
+     '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png']
 
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -182,6 +187,7 @@ self.addEventListener('fetch', event => {
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/manifest.webmanifest' ||
     url.pathname === '/offline.html' ||
+    url.pathname === '/offline.js' ||
     url.pathname === '/theme-init.js' ||
     url.pathname === '/favicon.ico' ||
     url.pathname === '/favicon.svg'

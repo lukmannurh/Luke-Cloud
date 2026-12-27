@@ -17,6 +17,9 @@ import { InstallPrompt } from './components/InstallPrompt';
 import { usePreferences } from './lib/preferences';
 import type { VFSNode, TelegramRef } from './types';
 import { calculateTotalStorage } from './lib/file-categories';
+import { ActivationScreen } from './components/auth/ActivationScreen';
+import { encryptionOf, cipherSizeFor } from './lib/crypto';
+import { Lock } from 'lucide-react';
 
 // Dashboard views load on demand so the sign-in screen stays small.
 const FileExplorer = lazy(() => import('./components/dashboard/FileExplorer').then(m => ({ default: m.FileExplorer })));
@@ -267,20 +270,15 @@ export default function App() {
   const [sessionLoading, setSessionLoading] = useState(true);
   
   
-  const [sharedNodeId, setSharedNodeId] = useState<string | null>(null);
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [accountStatus, setAccountStatus] = useState<'active' | 'pending' | null>(null);
   const hasUpsertedRef = useRef(false);
 
   useEffect(() => {
     const path = window.location.pathname;
     if (path.startsWith('/share/')) {
-      try {
-        const encodedId = path.replace('/share/', '');
-        const decodedId = atob(encodedId);
-        setCurrentView('vfs');
-        setSharedNodeId(decodedId);
-      } catch (e) {
-        console.error('Invalid share link', e);
-      }
+      const token = decodeURIComponent(path.replace('/share/', '')).trim();
+      if (token) setShareToken(token);
     }
   }, []);
 
@@ -298,6 +296,26 @@ export default function App() {
       const currentUser = session?.user;
 
       if (currentUser) {
+        // Pending Google accounts stop here: no profile claim, no
+        // file loading. RLS + API enforce the same server-side.
+        try {
+          const { data: statusRows, error: statusErr } = await supabase.rpc('get_my_account_status');
+          const status = Array.isArray(statusRows) ? statusRows[0]?.status : null;
+          if (statusErr || status !== 'active') {
+            setAccountStatus('pending');
+            setActiveUser(currentUser);
+            setIsUserAuthenticated(true);
+            setSessionLoading(false);
+            return;
+          }
+          setAccountStatus('active');
+        } catch {
+          setAccountStatus('pending');
+          setActiveUser(currentUser);
+          setIsUserAuthenticated(true);
+          setSessionLoading(false);
+          return;
+        }
         currentUser.name = currentUser.user_metadata?.name;
         currentUser.username = currentUser.user_metadata?.username;
         currentUser.image = currentUser.user_metadata?.avatar_url;
@@ -377,6 +395,7 @@ export default function App() {
         );
       } else {
         setActiveUser(null);
+        setAccountStatus(null);
         setIsUserAuthenticated(false);
         setSessionLoading(false);
       }
@@ -384,10 +403,6 @@ export default function App() {
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       processSession(session);
-      if (session?.user) {
-        vfsService.purgeExpiredTrash().catch((err) =>
-          console.warn('[Trash] Expired purge failed:', err?.message));
-      }
     });
 
     // 2. Listen to state changes to break the routing loop
@@ -596,20 +611,6 @@ export default function App() {
 
   const [allFlattenedNodes, setAllFlattenedNodes] = useState<VFSNode[]>([]);
 
-  useEffect(() => {
-    if (sharedNodeId && allFlattenedNodes.length > 0) {
-      const node = allFlattenedNodes.find(n => n.id === sharedNodeId);
-      if (node) {
-        if (node.type === 'folder') {
-          handleNavigateFolder(node.id);
-        } else if (node.type === 'file') {
-          handleNavigateFolder(node.parentId || 'root');
-          // Auto preview will be triggered by FileExplorer prop
-        }
-        setSharedNodeId(null);
-      }
-    }
-  }, [sharedNodeId, allFlattenedNodes]);
 
   // Load VFS Directory
   const loadDirectory = async (folderId: string) => {
@@ -681,7 +682,25 @@ export default function App() {
   };
 
   // Upload: chunked to Telegram through the server API.
+  const [encryptNextUpload, setEncryptNextUpload] = useState(false);
+  const [pendingEncryptedUpload, setPendingEncryptedUpload] = useState<File[] | null>(null);
+  const [uploadPassphrase, setUploadPassphrase] = useState('');
+  const [uploadPassphrase2, setUploadPassphrase2] = useState('');
+  const [uploadPassError, setUploadPassError] = useState('');
+  const [downloadPassNode, setDownloadPassNode] = useState<VFSNode | null>(null);
+  const [downloadPassphrase, setDownloadPassphrase] = useState('');
+  const [downloadPassError, setDownloadPassError] = useState('');
+
   const handleUploadFiles = async (files: File[]) => {
+    if (encryptNextUpload && files.length) {
+      setPendingEncryptedUpload(files);
+      setUploadPassphrase(''); setUploadPassphrase2(''); setUploadPassError('');
+      return;
+    }
+    return doUploadFiles(files);
+  };
+
+  const doUploadFiles = async (files: File[], passphrase?: string) => {
 
     const ensurePathExists = async (pathStr: string, rootFolderId: string): Promise<string> => {
       if (!pathStr || pathStr === '') return rootFolderId;
@@ -742,7 +761,8 @@ export default function App() {
               [txId]: { ...prev[txId], progress: pct }
             }));
           },
-          newNodeId
+          newNodeId,
+          passphrase
         );
 
         const targetParentId = await ensurePathExists(file.webkitRelativePath, currentFolderId);
@@ -753,7 +773,7 @@ export default function App() {
           type: 'file',
           path: '',
           parentId: targetParentId,
-          size: file.size,
+          size: (tgRef as TelegramRef).encryption ? cipherSizeFor(file.size) : file.size,
           mimeType: file.type || 'application/octet-stream',
           createdAt: new Date().toISOString(),
           modifiedAt: new Date().toISOString(),
@@ -824,58 +844,33 @@ export default function App() {
     return existingMime && existingMime !== 'application/octet-stream' ? existingMime : 'application/octet-stream';
   };
 
-  // Preview URL. Text files fetch only the first 256 KB; other types
-  // are size-limited by FileExplorer before this is called.
-  const handleGetFileUrl = async (fileNode: VFSNode): Promise<string> => {
-    const targetMime = resolveMimeType(fileNode.name, fileNode.mimeType);
-    const txId = crypto.randomUUID();
-    setActiveTransfers(prev => [...prev, { id: txId, name: t('fetching', { name: fileNode.name }), status: t('downloading'), progress: 0 }]);
-    setDownloadProgress({ status: 'decrypting', progress: 0, fileName: fileNode.name });
-    const onProgress = (progress: number, speedText?: string) => {
-      const pct = Math.min(100, Math.max(0, progress * 100));
-      setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: speedText || t('downloading'), progress: pct } : transfer));
-      setDownloadProgress(prev => ({ ...prev, progress: pct }));
-    };
-    try {
-      let blob: Blob;
-      const ext = fileNode.name.split('.').pop()?.toLowerCase() || '';
-      if (['txt', 'md', 'csv', 'json', 'log'].includes(ext) && (fileNode.size || 0) > 256 * 1024) {
-        const { buffer } = await downloadService.fetchSegment(fileNode.id, 0, 256 * 1024);
-        blob = new Blob([buffer], { type: 'text/plain;charset=utf-8' });
-        onProgress(1);
-      } else {
-        blob = await downloadService.downloadNodeById(fileNode.id, fileNode.size || 0, onProgress, targetMime);
-      }
-      setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: t('complete'), progress: 100 } : transfer));
-      setDownloadProgress(prev => ({ ...prev, status: 'success', progress: 100 }));
-      setTimeout(() => setDownloadProgress(prev => prev.status === 'success' ? { status: 'idle', progress: 0, fileName: '' } : prev), 3000);
-      setTimeout(() => setActiveTransfers(prev => prev.filter(t => t.id !== txId)), 3000);
-      return URL.createObjectURL(blob);
-    } catch (err: any) {
-      setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: `${t('downloadFailed')}: ${err.message}` } : transfer));
-      setDownloadProgress(prev => ({ ...prev, status: 'error', errorMessage: err.message }));
-      throw err;
-    }
-  };
-
   // Download streams to disk when the browser supports it
   // (File System Access or StreamSaver), Blob otherwise.
   const handleDownloadFile = async (fileNode: VFSNode) => {
+    if (encryptionOf(fileNode)) {
+      setDownloadPassNode(fileNode);
+      setDownloadPassphrase(''); setDownloadPassError('');
+      return;
+    }
+    return doDownloadFile(fileNode);
+  };
+
+  const doDownloadFile = async (fileNode: VFSNode, passphrase?: string) => {
     const txId = crypto.randomUUID();
     setActiveTransfers(prev => [...prev, { id: txId, name: fileNode.name, status: t('downloading'), progress: 0 }]);
     setDownloadProgress({ status: 'decrypting', progress: 0, fileName: fileNode.name });
     try {
-      const result = await downloadService.downloadNodeToDevice(
-        fileNode.id,
-        fileNode.size || 0,
-        fileNode.name,
-        (progress, speedText) => {
-          const pct = Math.min(100, Math.max(0, progress * 100));
-          setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: speedText || t('downloading'), progress: pct } : transfer));
-          setDownloadProgress(prev => ({ ...prev, progress: pct }));
-        },
-        resolveMimeType(fileNode.name, fileNode.mimeType),
-      );
+      const onDlProgress = (progress: number, speedText?: string) => {
+        const pct = Math.min(100, Math.max(0, progress * 100));
+        setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: speedText || t('downloading'), progress: pct } : transfer));
+        setDownloadProgress(prev => ({ ...prev, progress: pct }));
+      };
+      const result = passphrase
+        ? await downloadService.downloadEncryptedToDevice(fileNode, passphrase, onDlProgress)
+        : await downloadService.downloadNodeToDevice(
+            fileNode.id, fileNode.size || 0, fileNode.name, onDlProgress,
+            resolveMimeType(fileNode.name, fileNode.mimeType),
+          );
       if (result === 'cancelled') {
         setDownloadProgress({ status: 'idle', progress: 0, fileName: '' });
         setActiveTransfers(prev => prev.filter(t => t.id !== txId));
@@ -886,8 +881,10 @@ export default function App() {
       setTimeout(() => setDownloadProgress(prev => prev.status === 'success' ? { status: 'idle', progress: 0, fileName: '' } : prev), 3000);
       setTimeout(() => setActiveTransfers(prev => prev.filter(t => t.id !== txId)), 3000);
     } catch (err: any) {
-      setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: `${t('downloadFailed')}: ${err.message}` } : transfer));
-      setDownloadProgress(prev => ({ ...prev, status: 'error', errorMessage: err.message }));
+      const message = err.message === 'WRONG_PASSPHRASE' ? t('passphraseWrong') : err.message;
+      setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: `${t('downloadFailed')}: ${message}` } : transfer));
+      setDownloadProgress(prev => ({ ...prev, status: 'error', errorMessage: message }));
+      if (err.message === 'WRONG_PASSPHRASE') throw err;
     }
   };
 
@@ -902,8 +899,17 @@ export default function App() {
     );
   }
 
-  if (sharedNodeId) {
-    return (<Suspense fallback={null}><AnonymousShareView sharedNodeId={sharedNodeId} /></Suspense>);
+  if (shareToken) {
+    return (<Suspense fallback={null}><AnonymousShareView shareToken={shareToken} /></Suspense>);
+  }
+
+  if (isUserAuthenticated && accountStatus === 'pending') {
+    return (
+      <ActivationScreen
+        email={activeUser?.email}
+        onActivated={() => window.location.assign('/files')}
+      />
+    );
   }
 
   if (!isUserAuthenticated) {
@@ -987,6 +993,19 @@ export default function App() {
                 {t('myDrive')}
               </h2>
               <p className="text-sm text-zinc-400 -mt-4">{t('maxFileSize')}</p>
+              <label className="flex items-start gap-3 rounded-xl border border-border-subtle/50 bg-surface-2 px-4 py-3 cursor-pointer max-w-xl">
+                <input
+                  type="checkbox" checked={encryptNextUpload}
+                  onChange={(e) => setEncryptNextUpload(e.target.checked)}
+                  className="mt-1 size-5 accent-indigo-600"
+                />
+                <span>
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
+                    <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptUpload')}
+                  </span>
+                  <span className="block text-xs text-zinc-400 mt-0.5 leading-relaxed">{t('encryptUploadHint')}</span>
+                </span>
+              </label>
               <div className="flex items-center gap-3 flex-wrap">
                 {/* Inputs hoisted above */}
               </div>
@@ -1231,7 +1250,6 @@ export default function App() {
                         highlightedNodeId={highlightedNodeId}
                         onNavigateFolder={handleNavigateFolder}
                         onDownloadFile={handleDownloadFile}
-                        onFetchPreviewUrl={handleGetFileUrl}
                         onDeleteNode={(node) => setDeleteModalNode(node)}
                   onMoveNode={async (node, targetFolderId) => {
                     try {
@@ -1309,6 +1327,82 @@ export default function App() {
           )}
         </div>
       </main>
+
+
+      {pendingEncryptedUpload && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6">
+            <h3 className="text-lg font-semibold text-zinc-100 mb-2 flex items-center gap-2">
+              <Lock className="w-5 h-5 text-indigo-400" /> {t('encryptUpload')}
+            </h3>
+            <p className="text-sm text-zinc-400 mb-4">{t('passphraseHint')}</p>
+            <label className="block mb-3">
+              <span className="text-sm text-zinc-300">{t('passphrase')}</span>
+              <input type="password" value={uploadPassphrase} autoComplete="new-password"
+                onChange={(e) => setUploadPassphrase(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+            </label>
+            <label className="block">
+              <span className="text-sm text-zinc-300">{t('passphraseConfirm')}</span>
+              <input type="password" value={uploadPassphrase2} autoComplete="new-password"
+                onChange={(e) => setUploadPassphrase2(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+            </label>
+            {uploadPassError && <p className="text-sm text-rose-400 mt-3" role="alert">{uploadPassError}</p>}
+            <div className="flex gap-3 mt-5">
+              <button type="button" onClick={() => setPendingEncryptedUpload(null)}
+                className="flex-1 rounded-lg px-4 py-2.5 text-zinc-300 hover:bg-overlay/5 min-h-[44px]">{t('cancel')}</button>
+              <button type="button"
+                onClick={() => {
+                  if (uploadPassphrase.length < 8) { setUploadPassError(t('passphraseTooShort')); return; }
+                  if (uploadPassphrase !== uploadPassphrase2) { setUploadPassError(t('passphraseMismatch')); return; }
+                  const files = pendingEncryptedUpload;
+                  setPendingEncryptedUpload(null);
+                  setEncryptNextUpload(false);
+                  doUploadFiles(files, uploadPassphrase);
+                }}
+                className="flex-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 font-medium min-h-[44px]">
+                {t('upload')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {downloadPassNode && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6">
+            <h3 className="text-lg font-semibold text-zinc-100 mb-2 flex items-center gap-2">
+              <Lock className="w-5 h-5 text-indigo-400" /> {t('encrypted')}
+            </h3>
+            <p className="text-sm text-zinc-400 mb-4 break-all">{downloadPassNode.name}</p>
+            <label className="block">
+              <span className="text-sm text-zinc-300">{t('passphrase')}</span>
+              <input type="password" value={downloadPassphrase} autoComplete="current-password"
+                onChange={(e) => setDownloadPassphrase(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key !== 'Enter' || !downloadPassphrase) return;
+                  try { await doDownloadFile(downloadPassNode, downloadPassphrase); setDownloadPassNode(null); }
+                  catch { setDownloadPassError(t('passphraseWrong')); }
+                }}
+                className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+            </label>
+            {downloadPassError && <p className="text-sm text-rose-400 mt-3" role="alert">{downloadPassError}</p>}
+            <div className="flex gap-3 mt-5">
+              <button type="button" onClick={() => setDownloadPassNode(null)}
+                className="flex-1 rounded-lg px-4 py-2.5 text-zinc-300 hover:bg-overlay/5 min-h-[44px]">{t('cancel')}</button>
+              <button type="button" disabled={!downloadPassphrase}
+                onClick={async () => {
+                  try { await doDownloadFile(downloadPassNode, downloadPassphrase); setDownloadPassNode(null); }
+                  catch { setDownloadPassError(t('passphraseWrong')); }
+                }}
+                className="flex-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-4 py-2.5 font-medium min-h-[44px]">
+                {t('download')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile bottom navigation */}
       <nav aria-label={t('mobileNavigation')} className="md:hidden fixed bottom-0 left-0 right-0 bg-slate-900/95 border-t border-slate-800 flex justify-around items-stretch px-1 z-50 backdrop-blur-lg pb-[env(safe-area-inset-bottom)]">

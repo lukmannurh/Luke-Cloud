@@ -77,7 +77,7 @@
       ]
     },
     {
-      "source": "/(mitm.html|mitm.js|offline.html|theme-init.js)",
+      "source": "/(mitm.html|mitm.js|offline.html|offline.js|theme-init.js)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -92,7 +92,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/((?!api/|assets/|icons/|\\.env|\\.git/|package\\.json|vercel\\.json|robots\\.txt|manifest\\.webmanifest|offline\\.html|sw\\.js|mitm\\.html|mitm\\.js|theme-init\\.js|favicon\\.ico|favicon\\.svg).*)",
+      "source": "/((?!api/|assets/|icons/|\\.env|\\.git/|package\\.json|vercel\\.json|robots\\.txt|manifest\\.webmanifest|offline\\.html|offline\\.js|sw\\.js|mitm\\.html|mitm\\.js|theme-init\\.js|favicon\\.ico|favicon\\.svg).*)",
       "destination": "/index.html"
     }
   ]

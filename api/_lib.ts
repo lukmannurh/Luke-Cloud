@@ -19,8 +19,8 @@ export function applyCors(req: any, res: any): boolean {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type, X-Node-Id');
-  res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt, Content-Range, X-Total-Size');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type, X-Node-Id, X-File-Size, Range');
+  res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt, Content-Range, X-Total-Size, Accept-Ranges, Content-Length, Retry-After');
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
     res.end();
@@ -88,8 +88,114 @@ export function rateLimited(key: string, limit: number, windowMs: number): boole
 }
 
 export function clientIp(req: any): string {
+  // Vercel sets x-vercel-forwarded-for / x-real-ip at the edge; a raw
+  // client-supplied x-forwarded-for is only a last resort.
+  const vercel = (req.headers?.['x-vercel-forwarded-for'] as string) || '';
+  const real = (req.headers?.['x-real-ip'] as string) || '';
   const fwd = (req.headers?.['x-forwarded-for'] as string) || '';
-  return fwd.split(',')[0].trim() || 'unknown';
+  return (vercel || real || fwd).split(',')[0].trim() || 'unknown';
+}
+
+/** Seconds until the rate-limit window for key resets (0 = not limited). */
+export function rateLimitRetryAfter(key: string): number {
+  const entry = hits.get(key);
+  if (!entry) return 0;
+  return Math.max(0, Math.ceil((entry.resetAt - Date.now()) / 1000));
+}
+
+export function tooMany(res: any, key: string, message = 'Too many requests, try again later') {
+  res.setHeader('Retry-After', String(Math.max(1, rateLimitRetryAfter(key))));
+  return json(res, 429, { error: message });
+}
+
+export function sha256Hex(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+/** Proof for server-only RPCs: sha256 of the hook secret. The database
+ *  stores only sha256 of this value, so neither leaks the secret. */
+export function hookProof(): string {
+  const secret = process.env.SUPABASE_HOOK_SECRET || '';
+  return secret ? sha256Hex(secret) : '';
+}
+
+/**
+ * Authenticated AND activated user. Pending Google accounts (no invite
+ * yet) are rejected here and by RLS; they can only call activation.
+ */
+export async function requireActiveUser(
+  req: any,
+): Promise<{ id: string; email?: string } | { pending: true; id: string } | null> {
+  const user = await requireUser(req);
+  if (!user) return null;
+  const { data, error } = await supabaseAsCaller(req).rpc('is_active_user', { p_uid: user.id });
+  if (error || data !== true) return { pending: true, id: user.id };
+  return user;
+}
+
+export function isPending(u: any): boolean {
+  return !!u && u.pending === true;
+}
+
+/** Short-lived HMAC preview token bound to one node (+ owner or share). */
+export interface PreviewTokenPayload {
+  n: string; // node id
+  u?: string; // owner user id (owner scope)
+  sh?: string; // share token hash (share scope)
+  exp: number;
+}
+
+function previewKey(): Buffer | null {
+  const secret =
+    process.env.CHUNK_SIGNING_SECRET?.trim() ||
+    process.env.SUPABASE_HOOK_SECRET?.trim() ||
+    process.env.TELEGRAM_BOT_TOKEN_P?.trim() ||
+    botTokens()[0] || '';
+  if (!secret) return null;
+  return createHash('sha256').update(`luke-cloud-preview-v1:${secret}`).digest();
+}
+
+export function signPreviewToken(payload: PreviewTokenPayload): string {
+  const key = previewKey();
+  if (!key) return '';
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = createHmac('sha256', key).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyPreviewToken(token: string): PreviewTokenPayload | null {
+  const key = previewKey();
+  if (!key || !token) return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const expected = createHmac('sha256', key).update(body).digest('base64url');
+  const a = Buffer.from(sig); const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload.n || !payload.exp || payload.exp * 1000 < Date.now()) return null;
+    return payload;
+  } catch { return null; }
+}
+
+/** Parse an HTTP Range header against a total size. Null = invalid. */
+export function parseRange(
+  header: string | undefined, total: number,
+): { start: number; end: number } | 'unsatisfiable' | null {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return 'unsatisfiable';
+  if (total <= 0) return 'unsatisfiable';
+  if (m[1] === '') {
+    const suffix = Number(m[2]);
+    if (!suffix) return 'unsatisfiable';
+    return { start: Math.max(0, total - suffix), end: total - 1 };
+  }
+  const start = Number(m[1]);
+  if (start >= total) return 'unsatisfiable';
+  const end = m[2] === '' ? total - 1 : Math.min(Number(m[2]), total - 1);
+  if (end < start) return 'unsatisfiable';
+  return { start, end };
 }
 
 /** Bot tokens, server-side only (TELEGRAM_BOT_TOKEN_* env, no VITE_

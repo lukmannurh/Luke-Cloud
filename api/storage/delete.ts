@@ -8,18 +8,18 @@
  * are skipped (reported), never acted on. Folders: row only.
  */
 import {
-  applyCors, json, requireUser, rateLimited, botTokens, supabaseAsCaller,
-  readJson, formatBotChatId, chunkAuthorized, type RegistryChunk,
+  applyCors, json, requireActiveUser, isPending, rateLimited, tooMany, supabaseAsCaller, readJson, type RegistryChunk,
 } from '../_lib.js';
+import { authorizedChunks, deleteNodeChunks, type NodeRow } from '../_storage.js';
 
 export default async function handler(req: any, res: any) {
   if (applyCors(req, res)) return;
   if (req.method !== 'POST') return json(res, 405, { error: 'Method Not Allowed' });
-  const user = await requireUser(req);
+  const user = await requireActiveUser(req);
   if (!user) return json(res, 401, { error: 'Unauthorized' });
-  if (rateLimited(`delete:${user.id}`, 300, 60 * 60 * 1000)) {
-    return json(res, 429, { error: 'Too many deletions' });
-  }
+  if (isPending(user)) return json(res, 403, { error: 'Account pending activation' });
+  const rlKey = `delete:${user.id}`;
+  if (rateLimited(rlKey, 600, 60 * 60 * 1000)) return tooMany(res, rlKey);
   const { nodeId } = await readJson(req);
   if (!/^[0-9a-f-]{36}$/i.test(String(nodeId || ''))) {
     return json(res, 400, { error: 'Invalid node id' });
@@ -27,7 +27,7 @@ export default async function handler(req: any, res: any) {
   const supabase = supabaseAsCaller(req);
   const { data: node, error } = await supabase
     .from('vfs_nodes')
-    .select('id,user_id,is_folder,is_deleted,telegram_channel_id,raw_ref')
+    .select('id,user_id,name,size,is_folder,is_deleted,telegram_channel_id,raw_ref,mime_type')
     .eq('id', nodeId)
     .maybeSingle();
   if (error) return json(res, 500, { error: 'Lookup failed' });
@@ -45,54 +45,38 @@ export default async function handler(req: any, res: any) {
   }
   const registry = (regRows || []) as RegistryChunk[];
 
-  const rawChunks = Array.isArray(node.raw_ref?.chunks) ? node.raw_ref.chunks : [];
-  // Fall back to registry chunks when raw_ref carries none.
-  const chunks = rawChunks.length
-    ? rawChunks.map((c: any, i: number) => ({
-        partIndex: Number(c.partIndex ?? i),
-        channelId: String(c.channelId || node.raw_ref?.channelId || node.telegram_channel_id || ''),
-        messageId: Number(c.messageId || c.message_id || 0),
-        fileId: c.fileId || c.file_id || undefined,
-        signature: c.signature || undefined,
-      }))
-    : registry.map((r) => ({
-        partIndex: Number(r.part_index),
-        channelId: r.channel_id,
-        messageId: Number(r.message_id || 0),
-        fileId: r.file_id || undefined,
-        signature: r.signature || undefined,
-      }));
-
-  // Salinan file berbagi chunk yang sama. Jangan hapus pesan Telegram
-  // yang masih dirujuk node lain milik user yang sama.
-  const { data: siblings } = await supabase
-    .from('vfs_nodes').select('id,raw_ref').eq('user_id', user.id).neq('id', nodeId);
-  const stillUsed = new Set<string>();
-  for (const sib of siblings || []) {
-    const sc = Array.isArray((sib as any).raw_ref?.chunks) ? (sib as any).raw_ref.chunks : [];
-    for (const c of sc) stillUsed.add(`${c.channelId || (sib as any).raw_ref?.channelId}:${Number(c.messageId || c.message_id || 0)}`);
-  }
+  const nodeRow = node as unknown as NodeRow;
   let deletedMessages = 0;
-  let skippedUnauthorized = 0;
-  const tokens = botTokens();
-  for (const chunk of chunks) {
-    if (!chunk.messageId) continue;
-    if (stillUsed.has(`${chunk.channelId}:${chunk.messageId}`)) continue;
-    if (!chunkAuthorized(user.id, chunk, registry)) {
-      skippedUnauthorized += 1;
-      continue;
+  let failedMessages = 0;
+  let chunkCount = 0;
+  if (!node.is_folder && Number((node as any).size || 0) > 0) {
+    const { data: fullNode } = await supabase
+      .from('vfs_nodes')
+      .select('id,user_id,name,size,is_folder,is_deleted,telegram_channel_id,raw_ref,mime_type')
+      .eq('id', nodeId).maybeSingle();
+    const auth = authorizedChunks((fullNode || nodeRow) as NodeRow, registry);
+    if ('error' in auth) return json(res, auth.status, { error: auth.error });
+    chunkCount = auth.chunks.length;
+    // Copies share chunks; never delete a message another node uses.
+    const { data: siblings } = await supabase
+      .from('vfs_nodes').select('id,raw_ref,telegram_channel_id').eq('user_id', user.id).neq('id', nodeId);
+    const stillUsed = new Set<string>();
+    for (const sib of siblings || []) {
+      const sc = Array.isArray((sib as any).raw_ref?.chunks) ? (sib as any).raw_ref.chunks : [];
+      for (const c of sc) {
+        const ch = c.channelId || (sib as any).raw_ref?.channelId || (sib as any).telegram_channel_id;
+        stillUsed.add(`${ch}:${Number(c.messageId || c.message_id || 0)}`);
+      }
     }
-    const channelId = formatBotChatId(chunk.channelId);
-    for (const token of tokens) {
-      try {
-        const tg = await fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: channelId, message_id: chunk.messageId }),
-        });
-        const data: any = await tg.json().catch(() => null);
-        if (data?.ok) { deletedMessages += 1; break; }
-      } catch { /* try next token */ }
+    const result = await deleteNodeChunks((fullNode || nodeRow) as NodeRow, auth.chunks, stillUsed);
+    deletedMessages = result.deleted;
+    failedMessages = result.failed;
+    if (failedMessages > 0) {
+      // Keep the Trash row so the user can retry; never orphan silently.
+      return json(res, 502, {
+        error: 'Some file parts could not be deleted from storage. The item stays in Trash; try again.',
+        deletedMessages, failedMessages, chunks: chunkCount,
+      });
     }
   }
 
@@ -102,5 +86,5 @@ export default async function handler(req: any, res: any) {
   // orphan rows that can no longer be served for a deleted node.
   const { error: regDelError } = await supabase.rpc('delete_storage_chunks', { p_node_id: nodeId });
   if (regDelError) console.error('[storage/delete] registry cleanup failed:', regDelError.message);
-  return json(res, 200, { ok: true, deletedMessages, chunks: chunks.length, skippedUnauthorized });
+  return json(res, 200, { ok: true, deletedMessages, failedMessages, chunks: chunkCount });
 }

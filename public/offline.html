@@ -19,15 +19,8 @@
 <main>
   <h1 id="title">No connection</h1>
   <p id="body">Luke Cloud needs an internet connection to open your files. Check the connection and try again.</p>
-  <button id="retry" onclick="location.reload()">Try again</button>
+  <button id="retry" type="button">Try again</button>
 </main>
-<script>
-  if ((localStorage.getItem('luke-cloud-language') || navigator.language || '').toLowerCase().indexOf('id') === 0) {
-    document.documentElement.lang = 'id';
-    document.getElementById('title').textContent = 'Tidak ada koneksi';
-    document.getElementById('body').textContent = 'Luke Cloud butuh internet untuk membuka file Anda. Periksa koneksi, lalu coba lagi.';
-    document.getElementById('retry').textContent = 'Coba lagi';
-  }
-</script>
+<script src="/offline.js"></script>
 </body>
 </html>

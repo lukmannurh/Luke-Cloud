@@ -11,7 +11,7 @@
  */
 import { createHash, randomInt } from 'crypto';
 import {
-  applyCors, json, readJson, requireUser, supabaseAnon, supabaseAsCaller,
+  applyCors, json, readJson, requireActiveUser, isPending, supabaseAnon, supabaseAsCaller,
   rateLimited, clientIp,
 } from '../_lib.js';
 
@@ -39,8 +39,9 @@ export default async function handler(req: any, res: any) {
   const action = String(body.action || '');
 
   if (action === 'generate') {
-    const user = await requireUser(req);
+    const user = await requireActiveUser(req);
     if (!user) return json(res, 401, { error: 'Unauthorized' });
+    if (isPending(user)) return json(res, 403, { error: 'Account pending activation' });
     if (rateLimited(`recovery-generate:${user.id}`, 10, 60 * 60 * 1000)) {
       return json(res, 429, { error: 'Too many requests. Try again later.' });
     }

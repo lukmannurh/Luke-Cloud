@@ -11,6 +11,7 @@
  */
 import { supabase } from './supabaseClient';
 import { tOutside } from '../preferences';
+import { openDecryption, encryptionOf, type DecryptionSession } from '../crypto';
 
 export const SEGMENT_BYTES = 4 * 1024 * 1024;
 export const PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
@@ -74,11 +75,12 @@ export class DownloadService {
     offset: number,
     length: number,
     headers?: Record<string, string>,
+    shareToken?: string,
   ): Promise<{ buffer: ArrayBuffer; totalSize: number }> {
     const res = await fetch('/api/storage/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(headers || (await this.authHeaders())) },
-      body: JSON.stringify({ nodeId, offset, length }),
+      body: JSON.stringify({ nodeId, offset, length, shareToken }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({} as any));
@@ -96,10 +98,11 @@ export class DownloadService {
     totalSize: number,
     onProgress?: Progress,
     mimeType?: string,
+    shareToken?: string,
   ): Promise<Blob> {
     if (totalSize === 0) {
       // Still ask the server once so access and existence are checked.
-      await this.fetchSegment(nodeId, 0, 1);
+      await this.fetchSegment(nodeId, 0, 1, undefined, shareToken);
       onProgress?.(1, 'Done');
       return new Blob([], mimeType ? { type: mimeType } : undefined);
     }
@@ -109,7 +112,7 @@ export class DownloadService {
     let knownTotal = totalSize || 0;
     const started = Date.now();
     while (knownTotal === 0 || offset < knownTotal) {
-      const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers);
+      const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers, shareToken);
       if (reported > 0) knownTotal = reported;
       if (!buffer.byteLength) break;
       parts.push(buffer);
@@ -134,6 +137,7 @@ export class DownloadService {
     fileName: string,
     onProgress?: Progress,
     mimeType?: string,
+    shareToken?: string,
   ): Promise<'file-system' | 'stream-saver' | 'blob' | 'cancelled'> {
     // Ask for the destination first, while the click still counts as a
     // user gesture for the File System Access API.
@@ -162,7 +166,7 @@ export class DownloadService {
 
     const streamSegments = async (write: (chunk: Uint8Array) => Promise<void>) => {
       while (knownTotal === 0 || offset < knownTotal) {
-        const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers);
+        const { buffer, totalSize: reported } = await this.fetchSegment(nodeId, offset, SEGMENT_BYTES, headers, shareToken);
         if (reported > 0) knownTotal = reported;
         if (!buffer.byteLength) break;
         await write(new Uint8Array(buffer));
@@ -173,7 +177,7 @@ export class DownloadService {
     };
 
     if (totalSize === 0) {
-      await this.fetchSegment(nodeId, 0, 1, headers);
+      await this.fetchSegment(nodeId, 0, 1, headers, shareToken);
       saveBlobToDevice(new Blob([], mimeType ? { type: mimeType } : undefined), fileName);
       onProgress?.(1, 'Done');
       return 'blob';
@@ -214,8 +218,99 @@ export class DownloadService {
       }
     }
 
-    const blob = await this.downloadNodeById(nodeId, totalSize, onProgress, mimeType);
+    const blob = await this.downloadNodeById(nodeId, totalSize, onProgress, mimeType, shareToken);
     saveBlobToDevice(blob, fileName);
+    return 'blob';
+  }
+
+  /** Short-lived signed URL for Range streaming preview. */
+  public async previewStreamUrl(nodeId: string, shareToken?: string): Promise<string> {
+    const res = await fetch('/api/storage/preview-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(await this.authHeaders()) },
+      body: JSON.stringify({ nodeId, shareToken }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({} as any));
+      throw new Error((err as any).error || tOutside('previewFailed'));
+    }
+    const data = await res.json();
+    return `/api/storage/stream?nodeId=${encodeURIComponent(nodeId)}&t=${encodeURIComponent(data.token)}`;
+  }
+
+  /** Decrypt an encrypted node into a Blob (preview; caller caps size). */
+  public async downloadEncryptedBlob(
+    node: any, passphrase: string, onProgress?: Progress, shareToken?: string,
+  ): Promise<Blob> {
+    const meta = encryptionOf(node);
+    if (!meta) throw new Error('Not encrypted');
+    const session = await openDecryption(passphrase, meta);
+    const headers = await this.authHeaders();
+    const parts: BlobPart[] = [];
+    for (let i = 0; i < session.chunkCount; i++) {
+      const range = session.cipherRange(i);
+      const { buffer } = await this.fetchSegment(node.id, range.offset, range.length, headers, shareToken);
+      parts.push(await session.decryptChunk(i, buffer));
+      onProgress?.((i + 1) / Math.max(1, session.chunkCount));
+    }
+    return new Blob(parts, { type: meta.originalMime || node.mimeType || 'application/octet-stream' });
+  }
+
+  /** Stream-decrypt an encrypted node to the device, chunk by chunk. */
+  public async downloadEncryptedToDevice(
+    node: any, passphrase: string, onProgress?: Progress, shareToken?: string,
+  ): Promise<'file-system' | 'stream-saver' | 'blob' | 'cancelled'> {
+    const meta = encryptionOf(node);
+    if (!meta) throw new Error('Not encrypted');
+    const session: DecryptionSession = await openDecryption(passphrase, meta);
+    const headers = await this.authHeaders();
+    const writePlain = async (write: (chunk: Uint8Array) => Promise<void>) => {
+      for (let i = 0; i < session.chunkCount; i++) {
+        const range = session.cipherRange(i);
+        const { buffer } = await this.fetchSegment(node.id, range.offset, range.length, headers, shareToken);
+        await write(new Uint8Array(await session.decryptChunk(i, buffer)));
+        onProgress?.((i + 1) / Math.max(1, session.chunkCount));
+      }
+    };
+    const picker = (window as any).showSaveFilePicker;
+    if (typeof picker === 'function' && meta.originalSize > 0) {
+      try {
+        const handle = await picker.call(window, { suggestedName: node.name });
+        const writable = await handle.createWritable();
+        try {
+          await writePlain(async (c) => { await writable.write(c); });
+          await writable.close();
+          return 'file-system';
+        } catch (err) {
+          try { await writable.abort(); } catch { /* ignore */ }
+          throw err;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return 'cancelled';
+        if (err?.message === 'WRONG_PASSPHRASE' || err?.message === 'DECRYPT_FAILED') throw err;
+      }
+    }
+    if (window.isSecureContext && 'serviceWorker' in navigator && meta.originalSize > 0) {
+      try {
+        const streamSaver = (await import('streamsaver')).default as any;
+        streamSaver.mitm = '/mitm.html';
+        const stream = streamSaver.createWriteStream(node.name, { size: meta.originalSize });
+        const writer = stream.getWriter();
+        try {
+          await writePlain(async (c) => { await writer.write(c); });
+          await writer.close();
+          return 'stream-saver';
+        } catch (err) {
+          try { await writer.abort(err); } catch { /* ignore */ }
+          throw err;
+        }
+      } catch (err: any) {
+        if (err?.message === 'WRONG_PASSPHRASE' || err?.message === 'DECRYPT_FAILED') throw err;
+        console.warn('[Download] StreamSaver unavailable, using Blob:', err?.message);
+      }
+    }
+    const blob = await this.downloadEncryptedBlob(node, passphrase, onProgress, shareToken);
+    saveBlobToDevice(blob, node.name);
     return 'blob';
   }
 }

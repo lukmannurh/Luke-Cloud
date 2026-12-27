@@ -26,6 +26,7 @@ export interface TelegramRef {
   createdAt?: string;
   modifiedAt?: string;
   messageId?: number;
+  encryption?: import('../lib/crypto').EncryptionMeta;
 }
 
 export interface VFSNode {
@@ -49,4 +50,5 @@ export interface VFSNode {
   isDeleted?: boolean;
   deletedAt?: string | null;
   trashBatch?: string | null;
+  encryption?: import('../lib/crypto').EncryptionMeta | null;
 }

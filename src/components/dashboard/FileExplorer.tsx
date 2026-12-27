@@ -1,23 +1,16 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { VFSNode } from '../../types';
 import { Card } from '../ui/Card';
-import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, AlertTriangle, MoreVertical, RefreshCw, Loader2 } from 'lucide-react';
+import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, MoreVertical } from 'lucide-react';
 import { DirectoryPickerModal } from './DirectoryPickerModal';
 import { supabase } from '../../lib/services/supabaseClient';
 import { Skeleton } from '../ui/Skeleton';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { usePreferences } from '../../lib/preferences';
-import { PREVIEW_MAX_BYTES } from '../../lib/services/download.service';
+import { FilePreview } from '../preview/FilePreview';
+import { effectiveSize, encryptionOf } from '../../lib/crypto';
+import { Lock } from 'lucide-react';
 
-const TEXT_EXTS = ['txt', 'md', 'csv', 'json', 'log'];
-const isPreviewableFile = (filename: string, mimeType?: string) => {
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
-  const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'];
-  const videoExts = ['mp4', 'webm', 'ogg', 'mkv', 'avi', 'mov'];
-  return [...imageExts, ...videoExts, 'pdf', ...TEXT_EXTS].includes(ext);
-};
-const isTextFile = (filename: string) =>
-  TEXT_EXTS.includes(filename.split('.').pop()?.toLowerCase() || '');
 
 const getFileIconInfo = (filename: string) => {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
@@ -26,6 +19,9 @@ const getFileIconInfo = (filename: string) => {
   }
   if (['mp4', 'webm', 'ogg', 'mkv', 'avi', 'mov'].includes(ext)) {
     return { icon: <VideoIcon className="w-8 h-8 text-cyan-500" />, borderColor: 'border-cyan-200' };
+  }
+  if (['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'].includes(ext)) {
+    return { icon: <FileAudio className="w-8 h-8 text-violet-500" />, borderColor: 'border-violet-200' };
   }
   if (['pdf', 'docx', 'txt', 'xlsx', 'csv', 'pptx', 'ipynb'].includes(ext)) {
     return { icon: <FileText className="w-8 h-8 text-rose-500" />, borderColor: 'border-rose-200' };
@@ -46,7 +42,6 @@ interface FileExplorerProps {
   onCopyNode: (node: VFSNode, targetFolderId: string) => void;
   onRenameNode: (node: VFSNode, newName: string) => void;
   onMoveToFolder?: (nodeId: string, targetFolderId: string) => void;
-  onFetchPreviewUrl: (node: VFSNode) => Promise<string>;
   isGridView?: boolean;
   highlightedNodeId?: string | null;
   initialPreviewNodeId?: string | null;
@@ -62,7 +57,6 @@ export function FileExplorer({
   onCopyNode,
   onRenameNode,
   onMoveToFolder,
-  onFetchPreviewUrl,
   isGridView = true,
   highlightedNodeId = null,
   initialPreviewNodeId = null
@@ -70,7 +64,6 @@ export function FileExplorer({
   const { t, formatSize, formatDateShort } = usePreferences();
   const safeNodes = nodes || [];
 
-  const [menuAlignment, setMenuAlignment] = useState<'top' | 'bottom'>('bottom');
   const [activeMenuNodeId, setActiveMenuNodeId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [previewNode, setPreviewNode] = useState<VFSNode | null>(null);
@@ -80,11 +73,6 @@ export function FileExplorer({
   const [renameInput, setRenameInput] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [pickerModalNode, setPickerModalNode] = useState<{ node: VFSNode, type: 'copy' | 'move' } | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [isFetchingPreview, setIsFetchingPreview] = useState(false);
-  const [previewError, setPreviewError] = useState(false);
-  const [archiveFiles, setArchiveFiles] = useState<string[]>([]);
-  const [shareNode, setShareNode] = useState<VFSNode | null>(null);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
@@ -93,7 +81,6 @@ export function FileExplorer({
         setDownloadConfirmNode(null);
         setInfoNode(null);
         setRenameNode(null);
-        setShareNode(null);
         setPickerModalNode(null);
       }
     };
@@ -109,65 +96,6 @@ export function FileExplorer({
   }, [initialPreviewNodeId, safeNodes]);
 
 
-
-  useEffect(() => {
-    if (!previewNode) {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        setPreviewUrl(null);
-      }
-      setArchiveFiles([]);
-      return;
-    }
-
-    let isMounted = true;
-    const timeoutId: any = null;
-
-    if (!isPreviewableFile(previewNode.name, previewNode.mimeType)) {
-      setIsFetchingPreview(false);
-      setPreviewError(false);
-      setArchiveFiles([]);
-      return;
-    }
-    if (!isTextFile(previewNode.name) && (previewNode.size || 0) > PREVIEW_MAX_BYTES) {
-      setIsFetchingPreview(false);
-      setPreviewError(false);
-      setArchiveFiles([]);
-      return;
-    }
-
-    setIsFetchingPreview(true);
-    setPreviewError(false);
-    setArchiveFiles([]);
-
-    Promise.resolve(onFetchPreviewUrl(previewNode))
-      .then(async (url) => {
-        if (timeoutId) clearTimeout(timeoutId);
-
-        if (!isMounted) {
-          if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-          return;
-        }
-
-        setPreviewUrl(url);
-        setIsFetchingPreview(false);
-      })
-      .catch((err) => {
-        if (timeoutId) clearTimeout(timeoutId);
-        console.error('Preview fetch failed', err);
-        if (isMounted) {
-          setIsFetchingPreview(false);
-          setPreviewError(true);
-        }
-        window.dispatchEvent(new CustomEvent('preview-timeout'));
-      });
-
-    return () => {
-      isMounted = false;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewNode?.id, previewNode]);
 
   if (loading) {
     return (
@@ -284,20 +212,28 @@ export function FileExplorer({
                   </DropdownMenu.Item>
                 </>
               )}
-              <DropdownMenu.Item 
-                onClick={async (e) => { 
-                  e.stopPropagation(); 
+              <DropdownMenu.Item
+                onClick={async (e) => {
+                  e.stopPropagation();
                   try {
-                    const { error } = await supabase.from('vfs_nodes').update({ is_shared: true }).eq('id', node.id);
-                    if (error) throw error;
-                    const link = window.location.origin + '/share/' + btoa(node.id);
+                    const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+                    const token = btoa(String.fromCharCode(...tokenBytes))
+                      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                    const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+                    const tokenHash = [...new Uint8Array(hashBuf)]
+                      .map((b) => b.toString(16).padStart(2, '0')).join('');
+                    const { data: expiresAt, error } = await supabase.rpc('create_share_link', {
+                      p_node_id: node.id, p_token_hash: tokenHash, p_expires_days: 30,
+                    });
+                    if (error || !expiresAt) throw error || new Error('share failed');
+                    const link = window.location.origin + '/share/' + token;
                     await navigator.clipboard.writeText(link);
-                    setToastMessage(t('publicLinkCopied'));
+                    setToastMessage(t('publicLinkCopied') + ' ' + t('shareExpiresNote'));
                   } catch(err) {
                     console.error('Failed to create share link', err);
                     setToastMessage(t('shareLinkFailed'));
                   }
-                  setTimeout(() => setToastMessage(null), 3000);
+                  setTimeout(() => setToastMessage(null), 4000);
                 }}
                 className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
               >
@@ -308,9 +244,9 @@ export function FileExplorer({
                   onClick={async (e) => {
                     e.stopPropagation();
                     try {
-                      const { error } = await supabase.from('vfs_nodes').update({ is_shared: false }).eq('id', node.id);
+                      const { error } = await supabase.rpc('revoke_share_links', { p_node_id: node.id });
                       if (error) throw error;
-                      setToastMessage(t('sharingStopped'));
+                      setToastMessage(t('shareRevokedAll'));
                     } catch (err) {
                       console.error('Failed to stop sharing', err);
                       setToastMessage(t('stopSharingFailed'));
@@ -400,11 +336,12 @@ export function FileExplorer({
                       {renderContextMenu(file)}
                     </div>
                   </div>
-                  <div className="font-medium text-zinc-200 text-sm line-clamp-2 mb-1" title={file.name}>
-                    {file.name}
+                  <div className="font-medium text-zinc-200 text-sm line-clamp-2 mb-1 flex items-center gap-1.5" title={file.name}>
+                    {encryptionOf(file) && <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-label={t('encrypted')} />}
+                    <span className="line-clamp-2">{file.name}</span>
                   </div>
                   <div className="text-xs text-zinc-400 mt-auto font-medium">
-                    {formatSize(file.size || 0)}
+                    {formatSize(effectiveSize(file))}
                   </div>
                 </Card>
               </div>
@@ -467,7 +404,7 @@ export function FileExplorer({
                     </div>
                     <span className="font-medium text-zinc-200 truncate text-sm" title={file.name}>{file.name}</span>
                   </div>
-                  <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{formatSize(file.size || 0)}</div>
+                  <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{formatSize(effectiveSize(file))}</div>
                   <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{file.modifiedAt ? formatDateShort(file.modifiedAt) : '--'}</div>
                   <div className="col-span-3 md:col-span-1 flex justify-end shrink-0 relative">{renderContextMenu(file)}</div>
                 </div>
@@ -477,181 +414,16 @@ export function FileExplorer({
         </div>
       )}
 
-      {/* Preview modal */}
       {previewNode && (
-        <div className="fixed inset-0 z-50 bg-base/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-2 rounded-2xl w-full max-w-4xl shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] max-h-[90vh] ring-1 ring-overlay/5 border border-border-subtle/40">
-            {/* Header & Toolbar */}
-            <div className="flex justify-between items-center mb-6 pb-4 border-b border-border-subtle/40 shrink-0">
-              <div className="flex items-center gap-3 overflow-hidden">
-                <span className="text-3xl shrink-0"></span>
-                <div className="truncate">
-                  <h3 data-testid="file-name" className="text-xl font-bold text-zinc-100 truncate">{previewNode.name}</h3>
-                  <p className="text-sm text-zinc-400">{formatSize(previewNode.size || 0)}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 shrink-0 ml-4">
-                <button
-                  onClick={() => setDownloadConfirmNode(previewNode)}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium shadow-sm transition-colors flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
-                  {t('download')}
-                </button>
-                <button
-                  onClick={() => setPreviewNode(null)}
-                  className="text-zinc-400 hover:text-zinc-200 p-2 rounded-full hover:bg-surface-3/40 transition-colors focus:outline-none"
-                >
-                  <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            {/* Content Section */}
-            <div className="flex-1 overflow-y-auto bg-base/40 rounded-xl border border-border-subtle/40 flex flex-col relative min-h-[400px]">
-              {!isPreviewableFile(previewNode.name, previewNode.mimeType) || (!isTextFile(previewNode.name) && (previewNode.size || 0) > PREVIEW_MAX_BYTES) ? (
-                <div className="m-auto text-center p-8 flex flex-col items-center justify-center max-w-lg">
-                  <div className="w-20 h-20 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-indigo-500/5">
-                    <File className="w-10 h-10 text-indigo-400" />
-                  </div>
-                  <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewUnavailable')}</h4>
-                  <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                    {(previewNode.size || 0) > PREVIEW_MAX_BYTES && isPreviewableFile(previewNode.name, previewNode.mimeType)
-                      ? t('previewTooLarge', { size: formatSize(previewNode.size || 0), limit: formatSize(PREVIEW_MAX_BYTES) })
-                      : t('previewTypes', { limit: formatSize(PREVIEW_MAX_BYTES) })}
-                  </p>
-                  <button
-                    onClick={() => setDownloadConfirmNode(previewNode)}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <Download className="w-4 h-4" /> {t('downloadFile')}
-                  </button>
-                </div>
-              ) : isFetchingPreview ? (
-                <div className="w-full h-full min-h-[400px] flex flex-col items-center justify-center p-8 relative overflow-hidden bg-slate-900/80 border border-slate-800 rounded-xl">
-                  {/* Glassmorphic Pulse Background */}
-                  <div className="absolute inset-0 bg-slate-800/60 animate-pulse rounded-xl" />
-                  
-                  {/* Status Pill */}
-                  <div className="relative z-10 flex items-center gap-3 bg-slate-950/80 border border-slate-800 px-5 py-3 rounded-full backdrop-blur-md shadow-2xl">
-                    <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
-                    <span className="text-sm font-medium text-slate-200 tracking-wide">
-                      {t('loadingPreview')}
-                    </span>
-                  </div>
-                </div>
-              ) : previewError ? (
-                <div className="m-auto text-center p-8 flex flex-col items-center justify-center max-w-lg">
-                  <div className="w-20 h-20 bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-rose-500/5">
-                    <AlertTriangle className="w-10 h-10 text-rose-400" />
-                  </div>
-                  <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewFailed')}</h4>
-                  <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                    {t('previewFailedHint')}
-                  </p>
-                  <div className="flex items-center justify-center gap-3 w-full max-w-xs">
-                    <button
-                      onClick={() => setDownloadConfirmNode(previewNode)}
-                      className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <Download className="w-4 h-4" /> {t('download')}
-                    </button>
-                    <button
-                      onClick={() => {
-                        setIsFetchingPreview(true);
-                        setPreviewError(false);
-                        setPreviewNode({ ...previewNode });
-                      }}
-                      className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 px-5 py-2.5 rounded-xl font-semibold border border-slate-700 transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-600"
-                    >
-                      <RefreshCw className="w-4 h-4" /> {t('retry')}
-                    </button>
-                  </div>
-                </div>
-              ) : previewUrl ? (
-                (() => {
-                  const ext = previewNode.name.split('.').pop()?.toLowerCase() || '';
-                  const isImage = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
-                  const isVideo = ['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogg'].includes(ext);
-                  const isPdf = ext === 'pdf';
-
-                  if (isImage) {
-                    return (
-                      <div className="w-full h-full p-4 flex items-center justify-center bg-slate-950 rounded-xl overflow-hidden min-h-[400px]">
-                        <img 
-                          src={previewUrl} 
-                          alt={previewNode.name} 
-                          loading="lazy" 
-                          className="max-h-[75vh] w-auto object-contain mx-auto rounded-lg shadow-xl" 
-                          onError={() => setPreviewError(true)} 
-                        />
-                      </div>
-                    );
-                  }
-                  
-                  if (isVideo) {
-                    return (
-                      <div className="w-full h-full p-4 flex items-center justify-center bg-black rounded-xl overflow-hidden min-h-[400px]">
-                        <video 
-                          src={previewUrl} 
-                          controls 
-                          autoPlay 
-                          className="max-h-[75vh] w-full rounded-lg shadow-xl" 
-                          onError={() => setPreviewError(true)} 
-                        />
-                      </div>
-                    );
-                  }
-
-                  if (isTextFile(previewNode.name)) {
-                    return (
-                      <div className="w-full h-full p-2 bg-surface-2 rounded-xl overflow-hidden min-h-[400px]">
-                        <iframe src={previewUrl} className="w-full h-[75vh] rounded-lg border-0 bg-surface-2" title={previewNode.name} />
-                      </div>
-                    );
-                  }
-
-                  if (isPdf) {
-                    return (
-                      <div className="w-full h-full p-2 flex items-center justify-center bg-slate-950 rounded-xl overflow-hidden min-h-[400px]">
-                        <iframe 
-                          src={`${previewUrl}#toolbar=0`} 
-                          className="w-full h-[75vh] rounded-lg border-0 bg-slate-950" 
-                          title={previewNode.name}
-                          onError={() => setPreviewError(true)}
-                        />
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="m-auto text-center p-8 flex flex-col items-center justify-center max-w-lg">
-                      <div className="w-20 h-20 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-indigo-500/5">
-                        <File className="w-10 h-10 text-indigo-400" />
-                      </div>
-                      <h4 className="text-xl font-bold text-slate-100 mb-2">{t('previewUnavailable')}</h4>
-                      <p className="text-sm text-slate-400 max-w-md mx-auto mb-6 leading-relaxed">
-                        {t('previewTypes', { limit: formatSize(PREVIEW_MAX_BYTES) })}
-                      </p>
-                      <button
-                        onClick={() => setDownloadConfirmNode(previewNode)}
-                        className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3 rounded-xl font-semibold shadow-md transition-all flex items-center justify-center gap-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <Download className="w-4 h-4" /> {t('downloadFile')}
-                      </button>
-                    </div>
-                  );
-                })()
-              ) : null}
-            </div>
-          </div>
-        </div>
+        <FilePreview
+          node={previewNode}
+          siblings={files}
+          onClose={() => setPreviewNode(null)}
+          onNavigate={(n) => setPreviewNode(n)}
+          onDownload={(n) => setDownloadConfirmNode(n)}
+        />
       )}
-      
+
       {/* Download Confirmation Interceptor */}
       {downloadConfirmNode && (
         <div className="fixed inset-0 z-[60] bg-base/60 backdrop-blur-sm flex items-center justify-center p-4">

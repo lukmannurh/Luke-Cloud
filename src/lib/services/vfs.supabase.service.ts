@@ -90,6 +90,7 @@ class VFSService {
       createdAt: rawRefObj?.createdAt || row.created_at || new Date().toISOString(),
       modifiedAt: rawRefObj?.modifiedAt || row.updated_at || new Date().toISOString(),
       rawRef: rawRefObj,
+      encryption: rawRefObj?.encryption || null,
       parts: chunks as any,
       blocks: chunks as any,
       children: [],
@@ -294,6 +295,9 @@ class VFSService {
 
   /** Soft delete: node and its contents move to Trash as one batch. */
   async deleteNode(nodeId: string): Promise<{ batch: string; nodes: VFSNode[] }> {
+    // Revoke capability links for the subtree first (best effort;
+    // the share RPCs also exclude trashed nodes).
+    try { await supabase.rpc('revoke_share_links', { p_node_id: nodeId }); } catch { /* ignore */ }
     if (nodeId === 'root') throw new Error(tOutside('rootProtected'));
     const userId = await this.getUserId();
     const nodes = await this.fetchNodes(userId, false);

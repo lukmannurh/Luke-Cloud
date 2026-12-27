@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Trash2, Folder, File, RotateCcw, Loader2 } from 'lucide-react';
+import { Trash2, Folder, File, RotateCcw, Loader2, Eye } from 'lucide-react';
 import type { VFSNode } from '../../types';
 import { vfsService, TRASH_RETENTION_DAYS } from '../../lib/services/vfs.service';
 import { usePreferences } from '../../lib/preferences';
+import { FilePreview } from '../preview/FilePreview';
+import { downloadService } from '../../lib/services/download.service';
+import { effectiveSize } from '../../lib/crypto';
 
 export function TrashView({ onChanged }: { onChanged?: () => void }) {
   const { t, formatSize, formatDate } = usePreferences();
@@ -12,6 +15,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [now] = useState(() => Date.now());
   const [confirm, setConfirm] = useState<{ node: VFSNode | null; emptyAll: boolean } | null>(null);
+  const [previewNode, setPreviewNode] = useState<VFSNode | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -107,12 +111,21 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-zinc-200 truncate" title={node.name}>{node.name}</p>
                   <p className="text-xs text-zinc-400">
-                    {node.type === 'file' ? `${formatSize(node.size || 0)} · ` : ''}
+                    {node.type === 'file' ? `${formatSize(effectiveSize(node))} · ` : ''}
                     {t('deletedOn', { date: formatDate(node.deletedAt) })} · {daysLeft(node)}
                   </p>
                 </div>
               </div>
-              <div className="flex gap-2 shrink-0">
+              <div className="flex gap-2 shrink-0 flex-wrap">
+                {node.type === 'file' && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewNode(node)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle/60 text-zinc-200 hover:bg-surface-3/40 text-sm font-medium px-3 py-2 min-h-[44px]"
+                  >
+                    <Eye className="w-4 h-4" /> {t('trashPreview')}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyId === node.id}
@@ -135,6 +148,26 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
         </ul>
       )}
 
+      {previewNode && (
+        <FilePreview
+          node={previewNode}
+          siblings={items}
+          inTrash
+          onClose={() => setPreviewNode(null)}
+          onNavigate={(n) => setPreviewNode(n)}
+          onDownload={async (n) => {
+            if (n.encryption) {
+              setMessage({ ok: false, text: t('previewEncryptedNote') });
+              return;
+            }
+            try {
+              await downloadService.downloadNodeToDevice(n.id, n.size || 0, n.name, undefined, n.mimeType);
+            } catch (err: any) {
+              setMessage({ ok: false, text: t('actionFailed', { error: err?.message || '' }) });
+            }
+          }}
+        />
+      )}
       {confirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <div className="bg-surface-2 rounded-2xl shadow-2xl w-full max-w-sm border border-border-subtle/60 p-6">

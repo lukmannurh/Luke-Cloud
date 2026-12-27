@@ -15,8 +15,11 @@ Live: https://luke-cloud.vercel.app
   and automatic per-chunk retry; 0-byte files are supported
 - Large downloads stream to disk where the browser supports it
   (File System Access or a service-worker stream), in 4 MB segments
-- Preview for images, videos, PDF, and text up to 32 MB; larger files
-  show a clear limit message and can be downloaded instead
+- Drive-style preview: images with zoom and previous/next, MP4/WebM
+  video and audio streamed with HTTP Range seeking (no whole-file
+  download), PDF with page navigation and zoom, text/Markdown/CSV/
+  JSON (first 256 KB), and documents/archives as info + download.
+  Unsupported formats show a clear message
 - Trash: deleted items can be restored for 30 days, then they are
   permanently deleted; sharing stops as soon as an item is trashed
 - Six-bot Telegram pool: chunks are spread across bots
@@ -25,21 +28,27 @@ Live: https://luke-cloud.vercel.app
 - Five storage groups by file type: Docs, Images, Videos,
   Compressed, and 101 (everything else)
 - Invite-only registration: one-time invite codes, one account per
-  code, codes expire after 7 days. Google sign-in works only for
-  accounts that are already registered
+  code, codes expire after 7 days. New Google accounts stay pending
+  (no file access) until they enter a one-time invite code
 - Profile: display name, password change (current password required),
   and a one-time recovery code that can reset the password without
   signing in
-- Public share links per file or folder, revocable at any time
+- Share links per file or folder: random capability tokens (only the
+  hash is stored), 30-day expiry, rotation on re-share, revocable
+  for a whole folder subtree
+- Optional client-side end-to-end encryption per file (AES-GCM,
+  PBKDF2 passphrase that never leaves the device); server and
+  Telegram only store ciphertext
 - English and Bahasa Indonesia interface, light and dark themes
   (default follows the system)
 - PWA: installable on a phone home screen, with an offline page
 
 ## Security and limitations
 
-- Files are **not end-to-end encrypted**. They are stored as-is
-  (plaintext) on Telegram servers. Do not store highly sensitive
-  files. See [PRIVACY.md](PRIVACY.md).
+- Files are plaintext on Telegram servers **unless** you enable
+  encryption before upload. Encrypted files hide content, but the
+  file name and approximate size stay visible, and a forgotten
+  passphrase cannot be recovered. See [PRIVACY.md](PRIVACY.md).
 - Telegram bot tokens exist only on the server (Vercel environment
   variables) and never reach the browser bundle.
 - Every file chunk is signed by the server (HMAC) and recorded in a
@@ -55,8 +64,9 @@ Live: https://luke-cloud.vercel.app
   There is no service-level agreement.
 - Telegram Bot API limits are 50 MB per sent document and 20 MB per
   downloaded file; 3.5 MB chunks stay well below both.
-- Trash auto-purge runs when the owner signs in; items belonging to
-  an account that never signs in again are not purged automatically.
+- A daily server cron purges Trash older than 30 days for all
+  users, removes pending accounts that never activated, and revokes
+  expired share links.
 
 ## How to use
 
@@ -79,12 +89,15 @@ Live: https://luke-cloud.vercel.app
   - `POST /api/storage/upload` - one chunk (max 4 MB) per request,
     Bot API `sendDocument`, bot-pool rotation, HMAC chunk signing.
   - `POST /api/storage/download` - one segment (max 4 MB) per
-    request; access is decided by row-level security (owner) or by
-    an active share (anonymous).
+    request; owner (activated) or share-token access.
+  - `POST /api/storage/preview-token` + `GET /api/storage/stream` -
+    short-lived signed Range streaming for preview seeking.
+  - `POST /api/auth/activate` - pending Google account activation
+    with a one-time invite code (atomic, rate-limited).
   - `POST /api/storage/delete` - permanent delete from Trash only;
     removes chunk messages, then the database rows.
   - `POST /api/auth/recovery` - generate or redeem a recovery code.
-  - `POST /api/notify` - authenticated notifications, chat allowlist.
+  - `POST /api/notify` - admin-only notifications, chat allowlist.
 - **Database**: Supabase Postgres with row-level security.
   Migrations are in `supabase/migrations/`.
 

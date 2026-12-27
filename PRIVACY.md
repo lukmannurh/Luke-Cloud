@@ -5,7 +5,8 @@ Luke Cloud is a private, invite-only file storage app.
 ## What is stored, and where
 
 - **File contents** are stored as documents in private Telegram
-  groups, on Telegram's servers. Files are not end-to-end encrypted;
+  groups, on Telegram's servers. Files are not end-to-end encrypted
+  unless you encrypt them before upload (then only ciphertext is stored);
   Telegram can technically access them, as can anyone who controls
   the bots or the groups.
 - **File metadata** (file and folder names, sizes, owners, sharing
@@ -35,7 +36,7 @@ moves the item to Trash. Share links are not listed publicly.
 ## Deletion
 
 Deleting an item moves it to Trash for 30 days. Permanent deletion
-(from Trash, or after 30 days when the owner next signs in) removes
+(from Trash, or by the daily server purge after 30 days) removes
 the Telegram chunk messages and the metadata rows. Copies made by
 other users, and anything Telegram retains on its own servers after
 message deletion, are outside this app's control.

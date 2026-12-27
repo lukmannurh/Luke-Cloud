@@ -39,7 +39,8 @@ export function BetterAuthForm() {
       params.get('error_description') || hashParams.get('error_description') ||
       params.get('error') || hashParams.get('error') || '';
     if (!description) return;
-    const decoded = decodeURIComponent(description.replace(/\+/g, ' '));
+    let decoded = description.replace(/\+/g, ' ');
+    try { decoded = decodeURIComponent(decoded); } catch { /* keep raw text */ }
     if (/invite|not registered|registered accounts/i.test(decoded)) {
       setError(t('googleRejected'));
     } else {
