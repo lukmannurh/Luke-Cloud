@@ -7,7 +7,7 @@ import { accountPoolService } from './lib/services/accountPool.service';
 import { vfsService } from './lib/services/vfs.service';
 import { ensureUserExistsInDB } from './lib/services/vfs.supabase.service';
 import { initiateGoogleLogin } from './lib/googleAuth';
-import { LogOut, LayoutDashboard, Folder, HardDrive, Plus, ChevronDown, Check } from 'lucide-react';
+import { LogOut, LayoutDashboard, Folder, HardDrive, Plus, ChevronDown, Check, User } from 'lucide-react';
 import logoAsset from './assets/logo.webp';
 
 import { BetterAuthForm } from './components/auth/BetterAuthForm';
@@ -19,6 +19,7 @@ import { FileExplorer } from './components/dashboard/FileExplorer';
 import { StorageNodes, TransferTask } from './components/dashboard/StorageNodes';
 import { ExecutiveDashboard } from './components/dashboard/ExecutiveDashboard';
 import { UploadGateway } from './components/dashboard/UploadGateway';
+import { ProfileView } from './components/profile/ProfileView';
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 
 import { VFSNode, AppConfig, PooledAccount, isGoogleDriveRef, isTelegramRef, GoogleDriveRef, TelegramRef } from './types';
@@ -108,6 +109,7 @@ const Sidebar = ({
               transform: currentView === 'dashboard' ? 'translateY(0px)' : 
                          currentView === 'vfs' ? 'translateY(52px)' : 
                          currentView === 'nodes' ? 'translateY(104px)' :
+                         currentView === 'profile' ? 'translateY(156px)' :
                          currentView === 'management' ? 'translateY(156px)' :
                          'translateY(104px)' // fallback
             }}
@@ -149,6 +151,16 @@ const Sidebar = ({
             <span className={`text-sm whitespace-nowrap transition-opacity duration-200 ${isSidebarCollapsed ? 'md:opacity-0 md:w-0' : 'opacity-100'}`}>Storage</span>
           </button>
           
+          <button
+            onClick={() => { if (onNavigateView) { onNavigateView('profile'); } else { setCurrentView('profile'); } setIsMobileMenuOpen(false); }}
+            className={`flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-lg transition-colors font-medium overflow-hidden group relative z-10
+              ${currentView === 'profile' ? 'text-indigo-400 border-l-2 border-indigo-500' : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#141432]/50 border-l-2 border-transparent'}`}
+            title="Profile"
+          >
+            <User className="w-5 h-5 shrink-0" />
+            <span className={`text-sm whitespace-nowrap transition-opacity duration-200 ${isSidebarCollapsed ? 'md:opacity-0 md:w-0' : 'opacity-100'}`}>Profile</span>
+          </button>
+          
         </nav>
         
         {/* Unlimited Storage Widget (Google Drive Style) */}
@@ -180,10 +192,10 @@ const Sidebar = ({
                   {(activeUser?.name || activeUser?.email || 'L').charAt(0).toUpperCase()}
                 </div>
               )}
-              <div className="flex flex-col overflow-hidden flex-1">
+              <button type="button" title="Profile" onClick={() => { if (onNavigateView) { onNavigateView('profile'); } else { setCurrentView('profile'); } setIsMobileMenuOpen(false); }} className="flex flex-col overflow-hidden flex-1 text-left">
                 <span className="text-sm font-semibold text-zinc-200 truncate">{activeUser?.name || 'User'}</span>
                 <span className="text-[10px] text-zinc-400 truncate" title={activeUser?.email || ''}>{activeUser?.email || ''}</span>
-              </div>
+              </button>
               <button 
                 onClick={() => setShowLogoutModal(true)}
                 className="p-1.5 rounded-md text-zinc-400 hover:text-red-400 hover:bg-[#1a1a40] transition-colors shrink-0"
@@ -431,10 +443,11 @@ export default function App() {
   const [accounts, setAccounts] = useState<PooledAccount[]>([]);
 
   // Defensive URL route helpers
-  const getViewFromPath = (): 'dashboard' | 'vfs' | 'nodes' => {
+  const getViewFromPath = (): 'dashboard' | 'vfs' | 'nodes' | 'profile' => {
     const path = window.location.pathname.toLowerCase();
     if (path.includes('dashboard')) return 'dashboard';
     if (path.includes('storage') || path.includes('nodes')) return 'nodes';
+    if (path.includes('profile')) return 'profile';
     return 'vfs'; // Default fallback to My Drive / Files
   };
 
@@ -444,13 +457,13 @@ export default function App() {
   };
 
   // Navigation State initialized safely from URL
-  const [currentView, setCurrentView] = useState<'dashboard' | 'vfs' | 'nodes'>(getViewFromPath);
+  const [currentView, setCurrentView] = useState<'dashboard' | 'vfs' | 'nodes' | 'profile'>(getViewFromPath);
   const [currentFolderId, setCurrentFolderId] = useState<string>(getFolderFromUrl);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Safe navigation handler that updates view AND URL without triggering useEffect render loops
-  const handleNavigateView = (view: 'dashboard' | 'vfs' | 'nodes', folderId?: string) => {
+  const handleNavigateView = (view: 'dashboard' | 'vfs' | 'nodes' | 'profile', folderId?: string) => {
     const targetFolder = folderId !== undefined ? folderId : (view === 'vfs' ? currentFolderId : 'root');
     setCurrentView(view);
     if (folderId !== undefined) {
@@ -477,6 +490,9 @@ export default function App() {
     } else if (currentView === 'dashboard') {
       title = 'Dashboard - Luke Cloud';
       description = 'View your storage analytics and recent activity on Luke Cloud.';
+    } else if (currentView === 'profile') {
+      title = 'Profile - Luke Cloud';
+      description = 'Your Luke Cloud profile and password settings.';
     } else if (currentView === 'nodes') {
       title = 'Storage Nodes - Luke Cloud';
       description = 'Manage your distributed storage nodes and secure integration.';
@@ -1622,6 +1638,13 @@ export default function App() {
               </div>
             </div>
           )}
+          {currentView === 'profile' && (
+            <ProfileView
+              activeUser={activeUser}
+              vfsNodes={allFlattenedNodes}
+              onNameChange={(name) => setActiveUser((u: any) => (u ? { ...u, name } : u))}
+            />
+          )}
         </div>
       </main>
 
@@ -1652,6 +1675,15 @@ export default function App() {
         >
           <HardDrive className="w-5 h-5" />
           <span className="text-[11px]">Storage</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigateView('profile')}
+          className={`flex flex-col items-center gap-1 p-2 rounded-xl transition-all focus:ring-2 focus:ring-indigo-500 focus:outline-none ${currentView === 'profile' ? 'text-indigo-400 bg-indigo-500/10 font-semibold' : 'text-slate-400 hover:text-slate-200'}`}
+        >
+          <User className="w-5 h-5" />
+          <span className="text-[11px]">Profile</span>
         </button>
 
         <button
