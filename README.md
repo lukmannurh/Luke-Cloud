@@ -14,13 +14,9 @@ Live: https://luke-cloud.vercel.app
   and automatic per-chunk retry; 0-byte files are supported
 - Large downloads stream to disk where the browser supports it
   (File System Access or a service-worker stream), in 4 MB segments
-- Drive-style preview: images with zoom and previous/next, MP4/WebM
-  video and audio streamed with HTTP Range seeking (no whole-file
-  download), PDF with page navigation and zoom, text/Markdown/CSV/
-  JSON (first 256 KB), and documents/archives as info + download.
-  Unsupported formats show a clear message
-- Trash: deleted items can be restored for 30 days, then they are
-  permanently deleted; sharing stops as soon as an item is trashed
+- Drive-style preview for images, video, audio, PDF, and text
+  files, with zoom, seeking, and page navigation where relevant
+- Trash with 30-day restore
 - Pooled uploads: chunks are spread across workers
   (least-loaded first); a rate-limited worker is rested and its
   chunk moves to another worker
@@ -43,22 +39,12 @@ Live: https://luke-cloud.vercel.app
 
 ## Security
 
-- Optional per-file encryption (AES-GCM) is available before upload.
+- Optional per-file AES-GCM encryption is available before upload.
   A forgotten passphrase cannot be recovered. See
   [PRIVACY.md](PRIVACY.md).
-- Storage credentials exist only on the server and never reach the
-  browser bundle.
-- Every file chunk is signed by the server (HMAC) and recorded in a
-  registry. A forged chunk reference cannot be used to read or
-  delete another user's file.
-- The database uses row-level security: a user can access only their
-  own files and folders, plus items another user has shared.
-- Recovery codes are shown once, stored only as a SHA-256 hash, work
-  once, and are rate-limited. Resetting a password revokes all
-  existing sessions for that account.
-- A daily server cron purges Trash older than 30 days for all
-  users, removes pending accounts that never activated, and revokes
-  expired share links.
+- Storage credentials stay on the server. Row-level security
+  limits each user to their own files and items shared with them.
+- Invite and recovery codes are single-use and stored as hashes.
 
 ## How to use
 
