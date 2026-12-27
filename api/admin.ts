@@ -9,7 +9,7 @@ import {
  *  server hook proof, so a forged client flag gains nothing. */
 
 async function botHealth() {
-  const tokens = botTokens();
+  const tokens = [...new Set(botTokens())];
   return Promise.all(tokens.map(async (token, index) => {
     try {
       const r = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
@@ -24,7 +24,7 @@ async function botHealth() {
 }
 
 async function deleteTelegramMessages(chunks: any[]) {
-  const tokens = botTokens();
+  const tokens = [...new Set(botTokens())];
   let deleted = 0;
   for (const c of chunks || []) {
     for (const token of tokens) {
