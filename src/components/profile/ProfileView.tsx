@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette } from 'lucide-react';
+import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette, Lock } from 'lucide-react';
 import { supabase } from '../../lib/services/supabaseClient';
 import type { VFSNode } from '../../types';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
@@ -27,6 +27,21 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryMsg, setRecoveryMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [encryptDefault, setEncryptDefault] = useState<boolean>(() => {
+    if (activeUser?.id) {
+      const stored = localStorage.getItem(`luke-cloud-encrypt-default:${activeUser.id}`);
+      if (stored !== null) return stored === 'true';
+    }
+    return activeUser?.user_metadata?.encrypt_default === true;
+  });
+  const saveEncryptDefault = (value: boolean) => {
+    setEncryptDefault(value);
+    if (activeUser?.id) {
+      localStorage.setItem(`luke-cloud-encrypt-default:${activeUser.id}`, String(value));
+    }
+    // Per-user, cross-device copy in auth metadata (like language/theme).
+    supabase.auth.updateUser({ data: { encrypt_default: value } }).catch(() => {});
+  };
 
   const stats = useMemo(() => {
     const files = vfsNodes.filter((n) => n.type === 'file');
@@ -208,6 +223,20 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
           </span>
           <ThemeToggle />
         </div>
+        <label className="flex items-start justify-between gap-3 cursor-pointer">
+          <span>
+            <span className="flex items-center gap-2 text-sm font-medium text-zinc-300">
+              <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptDefault')}
+            </span>
+            <span className="block text-xs text-zinc-400 mt-1 leading-relaxed">{t('encryptDefaultHint')}</span>
+          </span>
+          <input
+            type="checkbox" checked={encryptDefault}
+            onChange={(e) => saveEncryptDefault(e.target.checked)}
+            className="mt-0.5 size-5 accent-indigo-600 shrink-0"
+            aria-label={t('encryptDefault')}
+          />
+        </label>
       </section>
 
       <section className="rounded-2xl border border-border-subtle/60 bg-surface-2 p-5 flex flex-col gap-4">

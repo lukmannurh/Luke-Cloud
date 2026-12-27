@@ -116,7 +116,7 @@ export function DashboardView({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-200 truncate whitespace-nowrap">{t('uploadFiles')}</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">{t('maxFileSize')}</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">{t('uploadFilesHint')}</p>
               </div>
             </button>
             <button onClick={onUploadFolderClick || onUploadClick} className="p-3.5 bg-base/60 hover:bg-base rounded-xl border border-border-subtle/40 hover:border-indigo-500/50 transition-all flex flex-col justify-between text-left group focus:ring-2 focus:ring-indigo-500 focus:outline-none">

@@ -280,7 +280,7 @@ const Sidebar = ({
 };
 
 export default function App() {
-  const { t, setLanguage, setThemePreference } = usePreferences();
+  const { t, formatSize, setLanguage, setThemePreference } = usePreferences();
   const [isUserAuthenticated, setIsUserAuthenticated] = useState<boolean>(false);
   const [activeUser, setActiveUser] = useState<any>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -719,8 +719,8 @@ export default function App() {
   };
 
   // Upload: chunked to Telegram through the server API.
-  const [encryptNextUpload, setEncryptNextUpload] = useState(false);
-  const [pendingEncryptedUpload, setPendingEncryptedUpload] = useState<File[] | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<File[] | null>(null);
+  const [encryptThisUpload, setEncryptThisUpload] = useState(false);
   const [uploadPassphrase, setUploadPassphrase] = useState('');
   const [uploadPassphrase2, setUploadPassphrase2] = useState('');
   const [uploadPassError, setUploadPassError] = useState('');
@@ -728,13 +728,20 @@ export default function App() {
   const [downloadPassphrase, setDownloadPassphrase] = useState('');
   const [downloadPassError, setDownloadPassError] = useState('');
 
+  // Every upload goes through one compact dialog: file summary,
+  // the 1.8 GB limit, and an encryption toggle that starts from
+  // the profile default and can be changed for this upload only.
   const handleUploadFiles = async (files: File[]) => {
-    if (encryptNextUpload && files.length) {
-      setPendingEncryptedUpload(files);
-      setUploadPassphrase(''); setUploadPassphrase2(''); setUploadPassError('');
-      return;
-    }
-    return doUploadFiles(files);
+    if (!files.length) return;
+    const stored = activeUser?.id
+      ? localStorage.getItem(`luke-cloud-encrypt-default:${activeUser.id}`)
+      : null;
+    const defaultEncrypt = stored !== null
+      ? stored === 'true'
+      : activeUser?.user_metadata?.encrypt_default === true;
+    setEncryptThisUpload(defaultEncrypt);
+    setUploadPassphrase(''); setUploadPassphrase2(''); setUploadPassError('');
+    setPendingUpload(files);
   };
 
   const doUploadFiles = async (files: File[], passphrase?: string) => {
@@ -1040,24 +1047,7 @@ export default function App() {
               <h2 className="text-2xl font-semibold text-zinc-100 tracking-tight">
                 {t('myDrive')}
               </h2>
-              <p className="text-sm text-zinc-400 -mt-4">{t('maxFileSize')}</p>
-              <label className="flex items-start gap-3 rounded-xl border border-border-subtle/50 bg-surface-2 px-4 py-3 cursor-pointer max-w-xl">
-                <input
-                  type="checkbox" checked={encryptNextUpload}
-                  onChange={(e) => setEncryptNextUpload(e.target.checked)}
-                  className="mt-1 size-5 accent-indigo-600"
-                />
-                <span>
-                  <span className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
-                    <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptUpload')}
-                  </span>
-                  <span className="block text-xs text-zinc-400 mt-0.5 leading-relaxed">{t('encryptUploadHint')}</span>
-                </span>
-              </label>
-              <div className="flex items-center gap-3 flex-wrap">
-                {/* Inputs hoisted above */}
-              </div>
-              
+
               {/* The sorting logic block */}
               {(() => {
                 const sortedNodes = [...vfsNodes].sort((a, b) => {
@@ -1382,37 +1372,55 @@ export default function App() {
       </main>
 
 
-      {pendingEncryptedUpload && (
+      {pendingUpload && (
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6">
-            <h3 className="text-lg font-semibold text-zinc-100 mb-2 flex items-center gap-2">
-              <Lock className="w-5 h-5 text-indigo-400" /> {t('encryptUpload')}
-            </h3>
-            <p className="text-sm text-zinc-400 mb-4">{t('passphraseHint')}</p>
-            <label className="block mb-3">
-              <span className="text-sm text-zinc-300">{t('passphrase')}</span>
-              <input type="password" value={uploadPassphrase} autoComplete="new-password"
-                onChange={(e) => setUploadPassphrase(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+            <h3 className="text-lg font-semibold text-zinc-100 mb-1">{t('uploadFiles')}</h3>
+            <p className="text-sm text-zinc-400 mb-4">
+              {t('filesCount', { count: pendingUpload.length })} · {formatSize(pendingUpload.reduce((a, f) => a + f.size, 0))}
+              <span className="block text-xs mt-0.5">{t('maxFileSize')}</span>
+            </p>
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
+                <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptUpload')}
+              </span>
+              <input
+                type="checkbox" checked={encryptThisUpload}
+                onChange={(e) => setEncryptThisUpload(e.target.checked)}
+                className="size-5 accent-indigo-600 shrink-0"
+                aria-label={t('encryptUpload')}
+              />
             </label>
-            <label className="block">
-              <span className="text-sm text-zinc-300">{t('passphraseConfirm')}</span>
-              <input type="password" value={uploadPassphrase2} autoComplete="new-password"
-                onChange={(e) => setUploadPassphrase2(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
-            </label>
+            {encryptThisUpload && (
+              <>
+                <p className="text-xs text-zinc-400 mt-2 leading-relaxed">{t('encryptShortHint')} {t('passphraseHint')}</p>
+                <label className="block mt-3">
+                  <span className="text-sm text-zinc-300">{t('passphrase')}</span>
+                  <input type="password" value={uploadPassphrase} autoComplete="new-password"
+                    onChange={(e) => setUploadPassphrase(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+                </label>
+                <label className="block mt-3">
+                  <span className="text-sm text-zinc-300">{t('passphraseConfirm')}</span>
+                  <input type="password" value={uploadPassphrase2} autoComplete="new-password"
+                    onChange={(e) => setUploadPassphrase2(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+                </label>
+              </>
+            )}
             {uploadPassError && <p className="text-sm text-rose-400 mt-3" role="alert">{uploadPassError}</p>}
             <div className="flex gap-3 mt-5">
-              <button type="button" onClick={() => setPendingEncryptedUpload(null)}
+              <button type="button" onClick={() => setPendingUpload(null)}
                 className="flex-1 rounded-lg px-4 py-2.5 text-zinc-300 hover:bg-overlay/5 min-h-[44px]">{t('cancel')}</button>
               <button type="button"
                 onClick={() => {
-                  if (uploadPassphrase.length < 8) { setUploadPassError(t('passphraseTooShort')); return; }
-                  if (uploadPassphrase !== uploadPassphrase2) { setUploadPassError(t('passphraseMismatch')); return; }
-                  const files = pendingEncryptedUpload;
-                  setPendingEncryptedUpload(null);
-                  setEncryptNextUpload(false);
-                  doUploadFiles(files, uploadPassphrase);
+                  if (encryptThisUpload) {
+                    if (uploadPassphrase.length < 8) { setUploadPassError(t('passphraseTooShort')); return; }
+                    if (uploadPassphrase !== uploadPassphrase2) { setUploadPassError(t('passphraseMismatch')); return; }
+                  }
+                  const files = pendingUpload;
+                  setPendingUpload(null);
+                  doUploadFiles(files, encryptThisUpload ? uploadPassphrase : undefined);
                 }}
                 className="flex-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 font-medium min-h-[44px]">
                 {t('upload')}

@@ -1,5 +1,3 @@
-alter table public.account_status drop constraint if exists account_status_status_check;
-alter table public.account_status add constraint account_status_status_check check (status in ('pending','active','disabled'));
 -- Admin role, audit log, and server-checked admin RPCs.
 create table if not exists public.user_roles (
   user_id uuid primary key,
