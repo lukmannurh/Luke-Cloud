@@ -13,7 +13,7 @@
  */
 import {
   applyCors, json, rateLimited, clientIp, botTokens, telegramApiCreds,
-  supabaseAsCaller, readJson, formatBotChatId, requireUser, chunkAuthorized,
+  supabaseAsCaller, readJson, formatBotChatId, requireUser, chunkAuthorized, ADMIN_CHANNEL,
   type RegistryChunk,
 } from '../_lib.js';
 
@@ -95,7 +95,56 @@ async function gramClient(): Promise<any> {
   return gramClientPromise;
 }
 
+async function legacyBytesViaCopy(channelId: string, messageId: number, start: number, length: number): Promise<Buffer> {
+  // Legacy chunks have no Bot API file_id, only a message id. Copy the
+  // message to the admin channel to obtain a file_id, download the
+  // segment, then delete the copy. Needs no MTProto credentials.
+  let lastError = '';
+  for (const token of botTokens()) {
+    try {
+      const copy = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: ADMIN_CHANNEL,
+          from_chat_id: formatBotChatId(channelId),
+          message_id: messageId,
+        }),
+      });
+      const data: any = await copy.json().catch(() => null);
+      const fileId = data?.result?.document?.file_id
+        || data?.result?.video?.file_id
+        || data?.result?.photo?.[data.result.photo.length - 1]?.file_id
+        || data?.result?.audio?.file_id
+        || data?.result?.voice?.file_id
+        || data?.result?.animation?.file_id;
+      if (!copy.ok || !data?.ok || !fileId) {
+        lastError = data?.description || `HTTP ${copy.status}`;
+        continue;
+      }
+      try {
+        return await botApiFileBytes(fileId, start, length);
+      } finally {
+        // Best-effort cleanup of the temporary copy.
+        fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: ADMIN_CHANNEL, message_id: data.result.message_id }),
+        }).catch(() => {});
+      }
+    } catch (e: any) {
+      lastError = e?.message || 'network error';
+    }
+  }
+  throw new Error(`Legacy copy download failed: ${lastError}`);
+}
+
 async function legacyBytes(channelId: string, messageId: number, start: number, length: number): Promise<Buffer> {
+  try {
+    return await legacyBytesViaCopy(channelId, messageId, start, length);
+  } catch (copyError: any) {
+    console.error('[storage/download] legacy copy path failed, trying MTProto:', copyError?.message);
+  }
   const client = await gramClient();
   const target = formatBotChatId(channelId);
   const messages = await client.getMessages(target, { ids: [messageId] });
