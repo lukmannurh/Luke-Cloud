@@ -23,8 +23,8 @@ passwords in a report.
 - Recovery codes are single-use, stored only as SHA-256 hashes,
   rate-limited, and lock after repeated wrong attempts. A password
   reset revokes all existing sessions.
-- Optional per-file encryption (AES-GCM) keeps the passphrase on the
-  device; see PRIVACY.md for the data-handling details.
+- Files are not end-to-end encrypted; see PRIVACY.md for the
+  data-handling details.
 
 ## Supported versions
 

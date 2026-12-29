@@ -18,8 +18,9 @@ import { usePreferences } from './lib/preferences';
 import type { VFSNode, TelegramRef } from './types';
 import { calculateTotalStorage } from './lib/file-categories';
 
-import { encryptionOf, cipherSizeFor } from './lib/crypto';
+import { encryptionOf } from './lib/crypto';
 import { Lock } from 'lucide-react';
+import { cleanNodeName, NODE_NAME_MAX, withTimeout, isNetworkError } from './lib/robust';
 
 // Dashboard views load on demand so the sign-in screen stays small.
 const FileExplorer = lazy(() => import('./components/dashboard/FileExplorer').then(m => ({ default: m.FileExplorer })));
@@ -79,7 +80,7 @@ const Sidebar = ({
       <div 
         className={`bg-base border-r border-border-subtle/40 flex flex-col justify-between h-dvh text-zinc-300 fixed left-0 top-0 z-50 transition-all duration-200 ease-in-out
         ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 pb-[env(safe-area-inset-bottom)]
-        ${isSidebarCollapsed ? 'md:w-16' : 'md:w-[240px]'} w-[240px]`}
+        ${isSidebarCollapsed ? 'md:w-16' : 'md:w-[240px]'} w-[240px] max-w-[85vw]`}
       >
         <div className="p-4 border-b border-border-subtle/40 flex items-center justify-between h-20">
           <div className="flex items-center gap-2 overflow-hidden">
@@ -252,15 +253,15 @@ const Sidebar = ({
 
       {/* Custom Logout Modal */}
       {showLogoutModal && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center">
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowLogoutModal(false)} />
           <div className="relative bg-base border border-border-subtle rounded-xl shadow-2xl p-6 w-full max-w-sm animate-[scaleIn_0.2s_ease-out]">
             <h2 className="text-xl font-semibold text-zinc-100 mb-2">{t('signOutTitle')}</h2>
             <p className="text-sm text-zinc-400 mb-6">{t('signOutQuestion')}</p>
-            <div className="flex justify-end gap-3">
-              <button 
+            <div className="flex gap-3">
+              <button
                 onClick={() => setShowLogoutModal(false)}
-                className="px-4 py-2 text-sm font-medium text-zinc-300 hover:text-zinc-100 hover:bg-overlay/5 rounded-lg transition-colors"
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium text-zinc-300 hover:text-zinc-100 hover:bg-overlay/5 rounded-lg transition-colors"
               >
                 {t('cancel')}
               </button>
@@ -281,7 +282,7 @@ const Sidebar = ({
                     setCurrentView('vfs');
                   }
                 }}
-                className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm transition-colors"
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm transition-colors"
               >
                 {t('signOut')}
               </button>
@@ -335,7 +336,7 @@ export default function App() {
         // Pending Google accounts stop here: no profile claim, no
         // file loading. RLS + API enforce the same server-side.
         try {
-          const { data: statusRows, error: statusErr } = await supabase.rpc('get_my_account_status');
+          const { data: statusRows, error: statusErr } = await withTimeout(supabase.rpc('get_my_account_status'), 15_000) as any;
           const status = Array.isArray(statusRows) ? statusRows[0]?.status : null;
           if (statusErr || status !== 'active') {
             setAccountStatus('pending');
@@ -437,8 +438,18 @@ export default function App() {
       }
     };
 
+    let sessionSettled = false;
+    const slowTimer = setTimeout(() => {
+      if (!sessionSettled && mounted) setSessionLoading(false);
+    }, 12_000);
     supabase.auth.getSession().then(({ data: { session } }) => {
+      sessionSettled = true;
+      clearTimeout(slowTimer);
       processSession(session);
+    }).catch(() => {
+      sessionSettled = true;
+      clearTimeout(slowTimer);
+      if (mounted) setSessionLoading(false);
     });
 
     // 2. Listen to state changes to break the routing loop
@@ -670,8 +681,18 @@ export default function App() {
       registryCacheRef.current = { userId: activeUser?.id || '', nodes: globalRegistry };
       setAllFlattenedNodes(globalRegistry);
       setVfsNodes(globalRegistry.filter(n => n.parentId === folderId));
-    } catch (err) {
+    } catch (err: any) {
       console.error('[App] Load directory error:', err);
+      // An empty list after a failed load looks like lost files;
+      // say what happened and offer a retry.
+      setToastMessage({
+        title: t('loadFailed'),
+        message: isNetworkError(err) ? t('networkError') : '',
+        type: 'error',
+        actionLabel: t('retry'),
+        onAction: () => loadDirectory(folderId, true),
+      });
+      setTimeout(() => setToastMessage(null), 8000);
     } finally {
       setLoadingFolder(false);
     }
@@ -683,6 +704,38 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appState, currentFolderId, currentView]);
+
+  const lastSyncRef = useRef(0);
+  useEffect(() => {
+    if (appState !== 'unlocked') return;
+    const sync = () => {
+      const now = Date.now();
+      if (now - lastSyncRef.current < 10_000) return;
+      lastSyncRef.current = now;
+      loadDirectory(currentFolderId, true);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
+    const onOnline = () => {
+      setToastMessage({ title: t('backOnline'), message: '', type: 'success' });
+      setTimeout(() => setToastMessage(null), 3000);
+      sync();
+    };
+    const onOffline = () => {
+      setToastMessage({ title: t('offlineBanner'), message: '', type: 'error' });
+      setTimeout(() => setToastMessage(null), 6000);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', sync);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appState, currentFolderId]);
 
   // Prefetch the main tab chunks at idle so the first tap on a
   // mobile tab does not wait for a network fetch. Skipped when the
@@ -758,31 +811,18 @@ export default function App() {
 
   // Upload: chunked to Telegram through the server API.
   const [pendingUpload, setPendingUpload] = useState<File[] | null>(null);
-  const [encryptThisUpload, setEncryptThisUpload] = useState(false);
-  const [uploadPassphrase, setUploadPassphrase] = useState('');
-  const [uploadPassphrase2, setUploadPassphrase2] = useState('');
-  const [uploadPassError, setUploadPassError] = useState('');
   const [downloadPassNode, setDownloadPassNode] = useState<VFSNode | null>(null);
   const [downloadPassphrase, setDownloadPassphrase] = useState('');
   const [downloadPassError, setDownloadPassError] = useState('');
 
-  // Every upload goes through one compact dialog: file summary,
-  // the 1.8 GB limit, and an encryption toggle that starts from
-  // the profile default and can be changed for this upload only.
+  // Every upload goes through one compact dialog: file summary
+  // and the 1.8 GB limit. Nothing else to decide.
   const handleUploadFiles = async (files: File[]) => {
     if (!files.length) return;
-    const stored = activeUser?.id
-      ? localStorage.getItem(`luke-cloud-encrypt-default:${activeUser.id}`)
-      : null;
-    const defaultEncrypt = stored !== null
-      ? stored === 'true'
-      : activeUser?.user_metadata?.encrypt_default === true;
-    setEncryptThisUpload(defaultEncrypt);
-    setUploadPassphrase(''); setUploadPassphrase2(''); setUploadPassError('');
     setPendingUpload(files);
   };
 
-  const doUploadFiles = async (files: File[], passphrase?: string) => {
+  const doUploadFiles = async (files: File[]) => {
 
     // Folder-path cache seeded from the loaded registry: uploading
     // a folder tree used to re-query every folder for every path
@@ -825,6 +865,8 @@ export default function App() {
     });
 
     let queueIndex = 0;
+    let successCount = 0;
+    let failureCount = 0;
     const processNext = async (): Promise<void> => {
       if (queueIndex >= pendingTransfers.length) return;
       const currentIndex = queueIndex++;
@@ -851,7 +893,6 @@ export default function App() {
             }));
           },
           newNodeId,
-          passphrase
         );
 
         const targetParentId = await ensurePathExists(file.webkitRelativePath, currentFolderId);
@@ -862,7 +903,7 @@ export default function App() {
           type: 'file',
           path: '',
           parentId: targetParentId,
-          size: (tgRef as TelegramRef).encryption ? cipherSizeFor(file.size) : file.size,
+          size: file.size,
           mimeType: file.type || 'application/octet-stream',
           createdAt: new Date().toISOString(),
           modifiedAt: new Date().toISOString(),
@@ -878,6 +919,7 @@ export default function App() {
         }
 
 
+        successCount += 1;
         setActiveTransfers(prev => prev.map(transfer =>
           transfer.id === txId ? { ...transfer, status: t('complete'), progress: 100 } : transfer
         ));
@@ -894,6 +936,7 @@ export default function App() {
         setTimeout(() => setActiveTransfers(prev => prev.filter(t => t.id !== txId)), 3000);
 
       } catch (err: any) {
+        failureCount += 1;
         console.error('[Upload] Telegram process failed:', err);
         setActiveTransfers(prev => prev.map(transfer =>
           transfer.id === txId ? { ...transfer, status: `Error: ${err.message}` } : transfer
@@ -906,8 +949,16 @@ export default function App() {
         const clearMessage = /cannot read|undefined|null|typeerror|failed to fetch|networkerror/i.test(rawMessage)
           ? t('uploadFailedGeneric')
           : rawMessage;
-        setToastMessage({ title: t('uploadFailed'), message: `${file.name}: ${clearMessage}`, type: 'error' });
-        setTimeout(() => setToastMessage(null), 4000);
+        setToastMessage({
+          title: t('uploadFailed'),
+          message: `${file.name}: ${clearMessage}`,
+          type: 'error',
+          actionLabel: t('retry'),
+          // Resume reuses stored chunks, so retry continues
+          // where the failed upload stopped.
+          onAction: () => doUploadFiles([file]),
+        });
+        setTimeout(() => setToastMessage(null), 10000);
       }
       
       await processNext();
@@ -919,6 +970,14 @@ export default function App() {
       uploadWorkers.push(processNext());
     }
     await Promise.all(uploadWorkers);
+    if (successCount > 0 && failureCount === 0) {
+      setToastMessage({
+        title: t('uploadComplete'),
+        message: successCount === 1 ? files[0].name : t('filesCount', { count: successCount }),
+        type: 'success',
+      });
+      setTimeout(() => setToastMessage(null), 5000);
+    }
     // One registry refresh for the whole batch (was one full
     // registry fetch per uploaded file).
     await loadDirectory(currentFolderId, true);
@@ -1038,15 +1097,15 @@ export default function App() {
         multiple 
         className="hidden" 
         ref={fileInputRef} 
-        onChange={(e) => e.target.files && handleUploadFiles(Array.from(e.target.files))}
+        onChange={(e) => { if (e.target.files) handleUploadFiles(Array.from(e.target.files)); e.target.value = ''; }}
       />
-      <input 
-        type="file" 
-        multiple 
-        {...({ webkitdirectory: "", directory: "" } as any)} 
-        className="hidden" 
-        ref={folderInputRef} 
-        onChange={(e) => e.target.files && handleUploadFiles(Array.from(e.target.files))}
+      <input
+        type="file"
+        multiple
+        {...({ webkitdirectory: "", directory: "" } as any)}
+        className="hidden"
+        ref={folderInputRef}
+        onChange={(e) => { if (e.target.files) handleUploadFiles(Array.from(e.target.files)); e.target.value = ''; }}
       />
 
       <div className="flex flex-1 overflow-hidden relative">
@@ -1106,7 +1165,7 @@ export default function App() {
 
                 return (
                     <div className="flex flex-col gap-6 w-full ">
-                      <div className="flex flex-col md:flex-row space-y-2 md:space-y-0 md:space-x-3 w-full items-start md:items-center">
+                      <div className="flex flex-col md:flex-row gap-2 md:gap-3 w-full items-stretch md:items-center">
                         {/* + New Button Dropdown */}
                         <div className="relative shrink-0" ref={newMenuRef}>
                           <button
@@ -1164,7 +1223,7 @@ export default function App() {
                         </div>
 
                         {/* Search Bar - Streamlined into Toolbar */}
-                        <div className="flex-1 relative group">
+                        <div className="flex-1 relative group min-w-0 w-full md:w-auto">
                           <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
                             <svg className="w-5 h-5 text-slate-400 group-focus-within:text-blue-500 transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -1172,7 +1231,7 @@ export default function App() {
                           </div>
                           <input 
                             type="text" 
-                            placeholder={t('searchFiles')} 
+                            placeholder={t('searchFiles')} maxLength={200} 
                             value={searchQuery}
                             onChange={(e) => {
                               setSearchQuery(e.target.value);
@@ -1216,7 +1275,7 @@ export default function App() {
                           {isSearchFocused && searchQuery.trim() !== '' && (
                             <div className="absolute top-full left-0 right-0 mt-2 bg-surface-2 rounded-xl shadow-xl border border-border-subtle/40 overflow-hidden z-50 max-h-96 overflow-y-auto">
                               {searchResults.length === 0 ? (
-                                <div className="p-4 text-center text-sm text-zinc-400">{t('search')}: "{searchQuery}"</div>
+                                <div className="p-4 text-center text-sm text-zinc-400 break-all">{t('search')}: "{searchQuery}"</div>
                               ) : (
                                 <div className="py-2">
                                   {searchResults.map((result, index) => (
@@ -1262,7 +1321,7 @@ export default function App() {
                         </div>
 
                         {/* Filter & View Actions */}
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <label className="sr-only" htmlFor="sort-select">{t('sort')}</label>
                           <select
                             id="sort-select"
@@ -1321,7 +1380,7 @@ export default function App() {
                         />
                       </div>
 
-                      <div className="bg-surface-2/30 border border-border-subtle/40 shadow-sm rounded-xl p-4 sm:p-6 min-h-[500px]">
+                      <div className="bg-surface-2/30 border border-border-subtle/40 shadow-sm rounded-xl p-3 sm:p-6 min-h-[320px] sm:min-h-[500px]">
                       <Suspense fallback={<ViewSkeleton />}>
                       <FileExplorer 
                         nodes={sortedNodes}
@@ -1336,7 +1395,7 @@ export default function App() {
                       await vfsService.moveNode(node.id, targetFolderId || 'root');
                       loadDirectory(currentFolderId, true);
                     } catch (e: any) {
-                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
+                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: isNetworkError(e) ? t('networkError') : '', type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }}
@@ -1345,7 +1404,7 @@ export default function App() {
                       await vfsService.copyNode(node.id, targetFolderId || 'root');
                       loadDirectory(currentFolderId, true);
                     } catch (e: any) {
-                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
+                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: isNetworkError(e) ? t('networkError') : '', type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }}
@@ -1355,7 +1414,7 @@ export default function App() {
                       await vfsService.renameNode(node.id, newName);
                       await loadDirectory(currentFolderId, true);
                     } catch (e: any) {
-                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
+                      setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: isNetworkError(e) ? t('networkError') : '', type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                       loadDirectory(currentFolderId, true);
                     }
@@ -1365,7 +1424,7 @@ export default function App() {
                        await vfsService.moveNode(nodeId, targetFolderId);
                        loadDirectory(currentFolderId, true);
                      } catch(e: any) {
-                       setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: e.message, type: 'error' });
+                       setToastMessage({ title: t('actionFailed', { error: '' }).replace(': ', ''), message: isNetworkError(e) ? t('networkError') : '', type: 'error' });
                        setTimeout(() => setToastMessage(null), 4000);
                      }
                   }}
@@ -1416,53 +1475,31 @@ export default function App() {
 
       {pendingUpload && (
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6">
+          <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6 max-h-[90dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-zinc-100 mb-1">{t('uploadFiles')}</h3>
-            <p className="text-sm text-zinc-400 mb-4">
+            <p className="text-sm text-zinc-400 mb-3">
               {t('filesCount', { count: pendingUpload.length })} · {formatSize(pendingUpload.reduce((a, f) => a + f.size, 0))}
               <span className="block text-xs mt-0.5">{t('maxFileSize')}</span>
             </p>
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
-                <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptUpload')}
-              </span>
-              <input
-                type="checkbox" checked={encryptThisUpload}
-                onChange={(e) => setEncryptThisUpload(e.target.checked)}
-                className="size-5 accent-indigo-600 shrink-0"
-                aria-label={t('encryptUpload')}
-              />
-            </label>
-            {encryptThisUpload && (
-              <>
-                <p className="text-xs text-zinc-400 mt-2 leading-relaxed">{t('encryptShortHint')} {t('passphraseHint')}</p>
-                <label className="block mt-3">
-                  <span className="text-sm text-zinc-300">{t('passphrase')}</span>
-                  <input type="password" value={uploadPassphrase} autoComplete="new-password"
-                    onChange={(e) => setUploadPassphrase(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
-                </label>
-                <label className="block mt-3">
-                  <span className="text-sm text-zinc-300">{t('passphraseConfirm')}</span>
-                  <input type="password" value={uploadPassphrase2} autoComplete="new-password"
-                    onChange={(e) => setUploadPassphrase2(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
-                </label>
-              </>
-            )}
-            {uploadPassError && <p className="text-sm text-rose-400 mt-3" role="alert">{uploadPassError}</p>}
-            <div className="flex gap-3 mt-5">
+            <ul className="mb-4 max-h-40 overflow-y-auto rounded-xl border border-border-subtle/40 divide-y divide-border-subtle/30">
+              {pendingUpload.slice(0, 20).map((f, i) => (
+                <li key={i} className="flex items-center gap-2 px-3 py-2 text-sm">
+                  <span className="flex-1 min-w-0 truncate text-zinc-200" title={f.name}>{f.name}</span>
+                  <span className="shrink-0 text-xs text-zinc-400">{formatSize(f.size)}</span>
+                </li>
+              ))}
+              {pendingUpload.length > 20 && (
+                <li className="px-3 py-2 text-xs text-zinc-400">+{pendingUpload.length - 20}</li>
+              )}
+            </ul>
+            <div className="flex gap-3">
               <button type="button" onClick={() => setPendingUpload(null)}
-                className="flex-1 rounded-lg px-4 py-2.5 text-zinc-300 hover:bg-overlay/5 min-h-[44px]">{t('cancel')}</button>
+                className="flex-1 rounded-lg px-4 py-2.5 text-zinc-300 hover:bg-overlay/5 min-h-[44px] border border-border-subtle/60">{t('cancel')}</button>
               <button type="button"
                 onClick={() => {
-                  if (encryptThisUpload) {
-                    if (uploadPassphrase.length < 8) { setUploadPassError(t('passphraseTooShort')); return; }
-                    if (uploadPassphrase !== uploadPassphrase2) { setUploadPassError(t('passphraseMismatch')); return; }
-                  }
                   const files = pendingUpload;
                   setPendingUpload(null);
-                  doUploadFiles(files, encryptThisUpload ? uploadPassphrase : undefined);
+                  doUploadFiles(files);
                 }}
                 className="flex-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 font-medium min-h-[44px]">
                 {t('upload')}
@@ -1473,7 +1510,7 @@ export default function App() {
       )}
 
       {downloadPassNode && (
-        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="bg-surface-2 rounded-2xl w-full max-w-md border border-border-subtle/60 p-6">
             <h3 className="text-lg font-semibold text-zinc-100 mb-2 flex items-center gap-2">
               <Lock className="w-5 h-5 text-indigo-400" /> {t('encrypted')}
@@ -1521,10 +1558,10 @@ export default function App() {
             key={view}
             type="button"
             onClick={() => handleNavigateView(view)}
-            className={`flex flex-col items-center gap-1 px-2 py-2.5 min-w-[56px] min-h-[52px] rounded-xl transition-all focus:ring-2 focus:ring-indigo-500 focus:outline-none ${currentView === view ? 'text-indigo-400 bg-indigo-500/10 font-semibold' : 'text-slate-400'}`}
+            className={`flex flex-1 min-w-0 flex-col items-center gap-1 px-1 py-2.5 min-h-[52px] rounded-xl transition-all focus:ring-2 focus:ring-indigo-500 focus:outline-none ${currentView === view ? 'text-indigo-400 bg-indigo-500/10 font-semibold' : 'text-slate-400'}`}
           >
             <Icon className="w-5 h-5" />
-            <span className="text-[11px] leading-none">{label}</span>
+            <span className="text-[11px] leading-tight truncate max-w-full">{label}</span>
           </button>
         ))}
       </nav>
@@ -1589,16 +1626,16 @@ export default function App() {
               <input 
                 id="new-folder-input"
                 type="text" 
-                value={newFolderName}
+                value={newFolderName} maxLength={NODE_NAME_MAX}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder={t('folderName')}
                 aria-label={t('folderName')}
                 className="w-full px-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-lg text-slate-100 placeholder-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all"
                 autoFocus
                 onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && newFolderName.trim()) {
+                  if (e.key === 'Enter' && cleanNodeName(newFolderName)) {
                     try {
-                      const created = await vfsService.createFolder(newFolderName.trim(), currentFolderId);
+                      const created = await vfsService.createFolder(cleanNodeName(newFolderName), currentFolderId);
                       if (created) {
                         setVfsNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                         setAllFlattenedNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
@@ -1608,29 +1645,29 @@ export default function App() {
                       setNewFolderName('');
                     } catch (err: any) {
                       console.error('Folder creation failed:', err);
-                      setToastMessage({ title: t('createFolder'), message: err.message || t('actionFailed', { error: '' }), type: 'error' });
+                      setToastMessage({ title: t('createFolder'), message: isNetworkError(err) ? t('networkError') : (err.message || ''), type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }
                 }}
               />
             </div>
-            <div className="px-6 py-4 bg-slate-900/50 border-t border-slate-800 flex justify-end gap-3">
+            <div className="px-6 py-4 bg-slate-900/50 border-t border-slate-800 flex gap-3">
               <button 
                 type="button"
                 onClick={() => setNewFolderModalOpen(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 rounded-lg transition-all focus:ring-2 focus:ring-slate-600 focus:outline-none"
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-300 hover:bg-slate-800 rounded-lg transition-all focus:ring-2 focus:ring-slate-600 focus:outline-none"
               >
                 {t('cancel')}
               </button>
               <button 
                 type="button"
-                disabled={!newFolderName.trim()}
-                className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!cleanNodeName(newFolderName)}
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={async () => {
-                  if (newFolderName.trim()) {
+                  if (cleanNodeName(newFolderName)) {
                     try {
-                      const created = await vfsService.createFolder(newFolderName.trim(), currentFolderId);
+                      const created = await vfsService.createFolder(cleanNodeName(newFolderName), currentFolderId);
                       if (created) {
                         setVfsNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
                         setAllFlattenedNodes(prev => [...prev.filter(n => n.id !== created.id), created]);
@@ -1640,7 +1677,7 @@ export default function App() {
                       setNewFolderName('');
                     } catch (err: any) {
                       console.error('Folder creation failed:', err);
-                      setToastMessage({ title: t('createFolder'), message: err.message || t('actionFailed', { error: '' }), type: 'error' });
+                      setToastMessage({ title: t('createFolder'), message: isNetworkError(err) ? t('networkError') : (err.message || ''), type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }
@@ -1663,15 +1700,15 @@ export default function App() {
               <h3 className="text-lg font-semibold text-zinc-100 mb-2">
                 {deleteModalNode.type === 'folder' ? t('deleteFolderTitle') : t('deleteFileTitle')}
               </h3>
-              <p className="text-sm text-zinc-400">
+              <p className="text-sm text-zinc-400 break-all">
                 {t('deleteQuestion', { name: deleteModalNode.name })}
               </p>
             </div>
-            <div className="px-6 py-4 bg-base/40 border-t border-border-subtle/40 flex justify-end gap-3">
-              <Button variant="default" onClick={() => setDeleteModalNode(null)}>{t('cancel')}</Button>
+            <div className="px-6 py-4 bg-base/40 border-t border-border-subtle/40 flex gap-3">
+              <Button variant="default" className="flex-1 min-h-[44px]" onClick={() => setDeleteModalNode(null)}>{t('cancel')}</Button>
               <Button
                 variant="primary"
-                className="!bg-rose-600 hover:!bg-rose-700 focus:!ring-rose-500"
+                className="flex-1 min-h-[44px] !bg-rose-600 hover:!bg-rose-700 focus:!ring-rose-500"
                 onClick={async () => {
                   const node = deleteModalNode;
                   setDeleteModalNode(null);
@@ -1688,13 +1725,13 @@ export default function App() {
                           await vfsService.restoreBatch(batch);
                           await loadDirectory(currentFolderId, true);
                         } catch (err: any) {
-                          setToastMessage({ title: t('restoreFailed'), message: err.message, type: 'error' });
+                          setToastMessage({ title: t('restoreFailed'), message: isNetworkError(err) ? t('networkError') : '', type: 'error' });
                         }
                       },
                     });
                     setTimeout(() => setToastMessage(null), 8000);
                   } catch (err: any) {
-                    setToastMessage({ title: t('deleteFailed'), message: err.message, type: 'error' });
+                    setToastMessage({ title: t('deleteFailed'), message: isNetworkError(err) ? t('networkError') : '', type: 'error' });
                     setTimeout(() => setToastMessage(null), 5000);
                   }
                 }}
@@ -1709,7 +1746,7 @@ export default function App() {
       {/* Floating Upload Progress Telemetry */}
       {Object.values(activeUploadsTracker).filter(u => u.status === 'uploading' || u.status === 'queued').length > 0 && (
         isUploadMinimized ? (
-          <div className="fixed bottom-4 right-4 z-50 bg-slate-900 border border-indigo-500/30 p-2 rounded-full shadow-2xl animate-bounce flex items-center gap-3 pr-4 cursor-pointer hover:bg-slate-800 transition-colors"
+          <div className="fixed bottom-24 right-4 md:bottom-4 z-50 bg-slate-900 border border-indigo-500/30 p-2 rounded-full shadow-2xl animate-bounce flex items-center gap-3 pr-4 cursor-pointer hover:bg-slate-800 transition-colors"
                onClick={() => setIsUploadMinimized(false)}>
             <div className="w-8 h-8 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
             <span className="text-sm font-bold text-indigo-400">
@@ -1718,10 +1755,12 @@ export default function App() {
             <span className="text-xs text-slate-400 uppercase tracking-wider font-semibold">{t('maximize')}</span>
           </div>
         ) : (
-          <div className="fixed bottom-4 right-4 z-50 w-80 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl  overflow-hidden flex flex-col">
+          <div className="fixed left-4 right-4 bottom-24 md:left-auto md:right-4 md:bottom-4 md:w-80 z-50 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl  overflow-hidden flex flex-col">
             <div className="bg-slate-800 px-4 py-3 flex justify-between items-center shrink-0">
               <h3 className="text-sm font-semibold text-zinc-100">
-                {t('uploadingItems', { count: Object.values(activeUploadsTracker).filter(u => u.status === 'uploading').length })}...
+                {t('uploadingItems', { count: Object.values(activeUploadsTracker).filter(u => u.status === 'uploading').length })} · {Math.round(
+                  Object.values(activeUploadsTracker).reduce((a, u) => a + u.progress, 0) /
+                  Math.max(1, Object.values(activeUploadsTracker).length))}%
               </h3>
               <div className="flex items-center gap-1">
                 <button 
@@ -1780,14 +1819,14 @@ export default function App() {
                   </div>
                   
                   {upload.status === 'error' ? (
-                    <div className="text-xs font-mono text-rose-400 bg-rose-500/10 p-2 rounded border border-rose-500/20 mt-2 break-words max-h-32 overflow-y-auto">
+                    <div className="text-xs text-rose-400 bg-rose-500/10 p-2 rounded border border-rose-500/20 mt-2 break-all max-h-32 overflow-y-auto">
                       {upload.errorMessage}
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 mt-3">
                       <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden shadow-inner">
                         <div 
-                          className={`h-full transition-all duration-200 ${upload.status === 'success' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.5)]'}`}
+                          className={`h-full transition-[width] duration-300 ease-linear ${upload.status === 'success' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.5)]'}`}
                           style={{ width: `${Math.min(upload.progress, 100)}%` }}
                         />
                       </div>
@@ -1813,7 +1852,7 @@ export default function App() {
             <span className="text-xs text-slate-400 uppercase tracking-wider font-semibold">{t('maximize')}</span>
           </div>
         ) : (
-          <div className="fixed top-4 right-4 z-50 w-80 bg-slate-900/95 border border-slate-800 p-4 rounded-xl shadow-2xl ">
+          <div className="fixed left-4 right-4 top-4 md:left-auto md:right-4 md:w-80 z-50 bg-slate-900/95 border border-slate-800 p-4 rounded-xl shadow-2xl ">
             <div className="flex justify-between items-start mb-2">
               <div className="truncate pr-2 flex-1">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
@@ -1850,14 +1889,14 @@ export default function App() {
             </div>
             
             {downloadProgress.status === 'error' ? (
-              <div className="text-xs font-mono text-rose-400 bg-rose-500/10 p-2 rounded border border-rose-500/20 mt-2 break-words max-h-32 overflow-y-auto">
+              <div className="text-xs text-rose-400 bg-rose-500/10 p-2 rounded border border-rose-500/20 mt-2 break-all max-h-32 overflow-y-auto">
                 {downloadProgress.errorMessage}
               </div>
             ) : (
               <div className="flex items-center gap-3 mt-3">
                 <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden shadow-inner">
                   <div 
-                    className={`h-full transition-all duration-200 ${downloadProgress.status === 'success' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.5)]'}`}
+                    className={`h-full transition-[width] duration-300 ease-linear ${downloadProgress.status === 'success' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.5)]'}`}
                     style={{ width: `${Math.min(downloadProgress.progress, 100)}%` }}
                   />
                 </div>
@@ -1874,8 +1913,8 @@ export default function App() {
 
       {/* Floating Tailwind Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 animate-[slideInUp_0.3s_ease-out]">
-          <div className={`p-4 rounded-xl shadow-xl border flex items-start gap-3 max-w-sm w-full ${
+        <div role="status" className="fixed left-4 right-4 bottom-24 md:left-auto md:right-6 md:bottom-6 md:w-full md:max-w-sm z-[100] animate-[slideUp_0.3s_ease-out]">
+          <div className={`p-4 rounded-xl shadow-xl border flex items-start gap-3 w-full ${
             toastMessage.type === 'error' ? 'bg-surface-2 border-red-500/30 text-red-400' :
             toastMessage.type === 'success' ? 'bg-surface-2 border-emerald-500/30 text-emerald-400' :
             'bg-surface-2 border-indigo-500/30 text-indigo-400'
@@ -1892,21 +1931,22 @@ export default function App() {
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <h4 className="text-sm font-bold">{toastMessage.title}</h4>
-              <p className="text-xs opacity-90 mt-0.5 break-words">{toastMessage.message}</p>
+              <h4 className="text-sm font-bold break-all">{toastMessage.title}</h4>
+              {toastMessage.message && <p className="text-xs opacity-90 mt-0.5 break-all">{toastMessage.message}</p>}
               {toastMessage.actionLabel && toastMessage.onAction && (
                 <button
                   type="button"
                   onClick={() => { toastMessage.onAction?.(); setToastMessage(null); }}
-                  className="mt-2 text-xs font-semibold underline underline-offset-2"
+                  className="mt-2 inline-flex items-center min-h-[36px] px-3 rounded-lg border border-current/40 text-xs font-semibold"
                 >
                   {toastMessage.actionLabel}
                 </button>
               )}
             </div>
-            <button 
+            <button
+              type="button" aria-label={t('close')}
               onClick={() => setToastMessage(null)}
-              className="shrink-0 text-current opacity-50 hover:opacity-100 transition-opacity"
+              className="shrink-0 grid size-9 place-items-center -m-1 text-current opacity-60 hover:opacity-100 transition-opacity"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>

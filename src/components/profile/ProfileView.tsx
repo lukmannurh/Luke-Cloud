@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette, Lock } from 'lucide-react';
+import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette } from 'lucide-react';
 import { supabase } from '../../lib/services/supabaseClient';
 import type { VFSNode } from '../../types';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
+import { cleanDisplayName, passwordProblem, fetchWithTimeout, PASSWORD_MAX } from '../../lib/robust';
 
 interface ProfileViewProps {
   activeUser: any;
@@ -27,21 +28,6 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryMsg, setRecoveryMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [encryptDefault, setEncryptDefault] = useState<boolean>(() => {
-    if (activeUser?.id) {
-      const stored = localStorage.getItem(`luke-cloud-encrypt-default:${activeUser.id}`);
-      if (stored !== null) return stored === 'true';
-    }
-    return activeUser?.user_metadata?.encrypt_default === true;
-  });
-  const saveEncryptDefault = (value: boolean) => {
-    setEncryptDefault(value);
-    if (activeUser?.id) {
-      localStorage.setItem(`luke-cloud-encrypt-default:${activeUser.id}`, String(value));
-    }
-    // Per-user, cross-device copy in auth metadata (like language/theme).
-    supabase.auth.updateUser({ data: { encrypt_default: value } }).catch(() => {});
-  };
 
   const stats = useMemo(() => {
     const files = vfsNodes.filter((n) => n.type === 'file');
@@ -72,7 +58,7 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
   }, [hasPasswordLogin]);
 
   const saveName = async () => {
-    const name = displayName.trim();
+    const name = cleanDisplayName(displayName);
     if (!name) { setNameMsg({ ok: false, text: t('nameEmpty') }); return; }
     setNameBusy(true);
     setNameMsg(null);
@@ -92,7 +78,8 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
   const changePassword = async () => {
     setPwMsg(null);
     if (!oldPassword) { setPwMsg({ ok: false, text: t('enterCurrentPassword') }); return; }
-    if (newPassword.length < 8) { setPwMsg({ ok: false, text: t('passwordTooShort') }); return; }
+    const pProblem = passwordProblem(newPassword);
+    if (pProblem) { setPwMsg({ ok: false, text: t(pProblem) }); return; }
     if (newPassword !== confirmPassword) { setPwMsg({ ok: false, text: t('passwordMismatch') }); return; }
     if (newPassword === oldPassword) { setPwMsg({ ok: false, text: t('passwordMustDiffer') }); return; }
     setPwBusy(true);
@@ -115,14 +102,14 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
     setRecoveryMsg(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch('/api/auth/recovery', {
+      const res = await fetchWithTimeout('/api/auth/recovery', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
         body: JSON.stringify({ action: 'generate' }),
-      });
+      }, 30_000);
       const data = await res.json().catch(() => ({} as any));
       if (!res.ok || !data.code) throw new Error('generate failed');
       setRecoveryCode(data.code);
@@ -223,20 +210,6 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
           </span>
           <ThemeToggle />
         </div>
-        <label className="flex items-start justify-between gap-3 cursor-pointer">
-          <span>
-            <span className="flex items-center gap-2 text-sm font-medium text-zinc-300">
-              <Lock className="w-4 h-4 text-indigo-400" /> {t('encryptDefault')}
-            </span>
-            <span className="block text-xs text-zinc-400 mt-1 leading-relaxed">{t('encryptDefaultHint')}</span>
-          </span>
-          <input
-            type="checkbox" checked={encryptDefault}
-            onChange={(e) => saveEncryptDefault(e.target.checked)}
-            className="mt-0.5 size-5 accent-indigo-600 shrink-0"
-            aria-label={t('encryptDefault')}
-          />
-        </label>
       </section>
 
       <section className="rounded-2xl border border-border-subtle/60 bg-surface-2 p-5 flex flex-col gap-4">
@@ -247,17 +220,17 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
           <>
             <div className="flex flex-col gap-2">
               <label htmlFor="profile-old-password" className="text-sm font-medium text-zinc-300">{t('currentPassword')}</label>
-              <input id="profile-old-password" type="password" autoComplete="current-password" className={inputClass}
+              <input id="profile-old-password" type="password" autoComplete="current-password" maxLength={PASSWORD_MAX} className={inputClass}
                 value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} placeholder={t('currentPassword')} />
             </div>
             <div className="flex flex-col gap-2">
               <label htmlFor="profile-new-password" className="text-sm font-medium text-zinc-300">{t('passwordMin')}</label>
-              <input id="profile-new-password" type="password" autoComplete="new-password" className={inputClass}
+              <input id="profile-new-password" type="password" autoComplete="new-password" maxLength={PASSWORD_MAX} className={inputClass}
                 value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t('newPassword')} />
             </div>
             <div className="flex flex-col gap-2">
               <label htmlFor="profile-confirm-password" className="text-sm font-medium text-zinc-300">{t('repeatNewPassword')}</label>
-              <input id="profile-confirm-password" type="password" autoComplete="new-password" className={inputClass}
+              <input id="profile-confirm-password" type="password" autoComplete="new-password" maxLength={PASSWORD_MAX} className={inputClass}
                 value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder={t('repeatNewPassword')} />
             </div>
             {pwMsg && <p className={`text-sm ${pwMsg.ok ? 'text-emerald-400' : 'text-red-400'}`}>{pwMsg.text}</p>}
@@ -293,7 +266,7 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
                 </code>
                 <button
                   type="button"
-                  onClick={() => navigator.clipboard.writeText(recoveryCode).catch(() => {})}
+                  onClick={() => navigator.clipboard.writeText(recoveryCode).then(() => setRecoveryMsg({ ok: true, text: t('copied') })).catch(() => setRecoveryMsg({ ok: false, text: t('copyFailed') }))}
                   className="shrink-0 inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-4 py-2.5 min-h-[44px]"
                 >
                   <Copy className="w-4 h-4" /> {t('copyCode')}

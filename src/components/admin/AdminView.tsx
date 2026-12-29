@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../lib/services/supabaseClient';
 import { usePreferences } from '../../lib/preferences';
+import { fetchWithTimeout } from '../../lib/robust';
 
 const L = {
   id: {
@@ -38,11 +39,11 @@ const L = {
 async function adminFetch(method: string, body?: unknown) {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  const r = await fetch('/api/admin', {
+  const r = await fetchWithTimeout('/api/admin', {
     method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }, 30_000);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
   return d;
@@ -55,6 +56,7 @@ export function AdminView() {
   const [error, setError] = useState('');
   const [label, setLabel] = useState('');
   const [newCode, setNewCode] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try { setData(await adminFetch('GET')); setError(''); }
@@ -64,12 +66,14 @@ export function AdminView() {
   useEffect(() => { load(); }, [load]);
 
   const act = async (action: string, target?: string, detail?: any, confirmMsg?: string) => {
+    if (busy) return;
     if (confirmMsg && !window.confirm(confirmMsg)) return;
+    setBusy(true);
     try {
       const r = await adminFetch('POST', { action, target, detail });
       if (r.code) setNewCode(r.code);
       await load();
-    } catch (e: any) { setError(e.message || t.error); }
+    } catch { setError(t.error); } finally { setBusy(false); }
   };
 
   if (!data && !error) return <p className="text-zinc-400">{t.loading}</p>;
@@ -81,15 +85,15 @@ export function AdminView() {
     [t.chunks, o.chunks_total], [t.shares, o.share_active],
   ];
   const card = 'rounded-xl border border-border-subtle bg-surface-2/40 p-4';
-  const btn = 'rounded-lg border border-border-subtle px-2.5 py-1 text-xs hover:bg-surface-2';
+  const btn = 'rounded-lg border border-border-subtle px-3 min-h-[40px] text-xs hover:bg-surface-2 disabled:opacity-50';
 
   return (
     <div className="flex flex-col gap-6 w-full">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h2 className="text-2xl font-semibold tracking-tight">{t.title} · {t.monitoring}</h2>
-        <button type="button" className={btn} onClick={load}>{t.refresh}</button>
+        <button type="button" disabled={busy} className={btn} onClick={load}>{t.refresh}</button>
       </div>
-      {error && <p className="text-red-400 text-sm">{error}</p>}
+      {error && <p className="text-red-400 text-sm break-all">{error}</p>}
       <p className="text-sm text-zinc-400">{t.apiOk} · {o.generated_at ? formatDate(o.generated_at) : ''} · {t.downloadsNote}</p>
 
       <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -125,9 +129,9 @@ export function AdminView() {
                 </div>
               </div>
               {u.role !== 'admin' && (u.status === 'disabled'
-                ? <button type="button" className={btn} onClick={() => act('set_status', u.id, { status: 'active' })}>{t.enable}</button>
-                : <button type="button" className={btn} onClick={() => act('set_status', u.id, { status: 'disabled' }, t.confirmDisable)}>{t.disable}</button>)}
-              <button type="button" className={btn} onClick={() => act('revoke_sessions', u.id, {}, t.confirmRevokeSessions)}>{t.revokeSessions}</button>
+                ? <button type="button" disabled={busy} className={btn} onClick={() => act('set_status', u.id, { status: 'active' })}>{t.enable}</button>
+                : <button type="button" disabled={busy} className={btn} onClick={() => act('set_status', u.id, { status: 'disabled' }, t.confirmDisable)}>{t.disable}</button>)}
+              <button type="button" disabled={busy} className={btn} onClick={() => act('revoke_sessions', u.id, {}, t.confirmRevokeSessions)}>{t.revokeSessions}</button>
             </div>
           ))}
         </div>
@@ -136,17 +140,17 @@ export function AdminView() {
       <section className={card}>
         <h3 className="font-semibold mb-3">{t.invites}</h3>
         <div className="flex flex-wrap gap-2 mb-3">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t.label}
+          <input value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} placeholder={t.label}
             className="rounded-lg border border-border-subtle bg-surface-2 px-3 py-1.5 text-sm" />
-          <button type="button" className={btn} onClick={() => act('invite_create', undefined, { label: label || 'admin', days: 7 })}>{t.newInvite}</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => act('invite_create', undefined, { label: label || 'admin', days: 7 })}>{t.newInvite}</button>
         </div>
-        {newCode && <p className="text-sm mb-3"><code className="font-mono">{newCode}</code><br /><span className="text-zinc-400">{t.inviteOnce}</span></p>}
+        {newCode && <p className="text-sm mb-3"><code className="font-mono break-all">{newCode}</code><br /><span className="text-zinc-400">{t.inviteOnce}</span></p>}
         <div className="flex flex-col gap-2 text-sm">
           {(o.invite_list || []).map((i: any) => (
             <div key={i.id} className="flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-0 truncate">{i.label} · {i.status} · {formatDate(i.expires_at)}</span>
               {i.status === 'unused' && (
-                <button type="button" className={btn} onClick={() => act('invite_revoke', i.id)}>{t.revoke}</button>
+                <button type="button" disabled={busy} className={btn} onClick={() => act('invite_revoke', i.id)}>{t.revoke}</button>
               )}
             </div>
           ))}
@@ -160,7 +164,7 @@ export function AdminView() {
           {(o.recent_uploads || []).map((f: any) => (
             <div key={f.node_id} className="flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-0 truncate">{f.name} · {f.owner} · {formatSize(Number(f.size || 0))} · {formatDate(f.created_at)}</span>
-              <button type="button" className={btn} onClick={() => act('delete_node', f.node_id, {}, t.confirmDelete)}>{t.deleteFile}</button>
+              <button type="button" disabled={busy} className={btn} onClick={() => act('delete_node', f.node_id, {}, t.confirmDelete)}>{t.deleteFile}</button>
             </div>
           ))}
           {!(o.recent_uploads || []).length && <span className="text-zinc-400">{t.empty}</span>}
@@ -171,7 +175,7 @@ export function AdminView() {
         <h3 className="font-semibold mb-3">{t.audit}</h3>
         <div className="flex flex-col gap-1 text-sm text-zinc-400">
           {(o.audit || []).map((a: any, i: number) => (
-            <div key={i}>{formatDate(a.created_at)} · {a.action} · {a.target || ''}</div>
+            <div key={i} className="break-all">{formatDate(a.created_at)} · {a.action} · {a.target || ''}</div>
           ))}
           {!(o.audit || []).length && <span>{t.empty}</span>}
         </div>

@@ -48,32 +48,50 @@ describe('file limits', () => {
 });
 
 describe('upload response handling', () => {
-  it('retries a null storage response instead of crashing on messageId', async () => {
+  it('retries a null storage response and reports live progress', async () => {
     const { supabase } = await import('../lib/services/supabaseClient');
     const originalGetSession = supabase.auth.getSession.bind(supabase.auth);
     (supabase.auth as any).getSession = async () => ({
       data: { session: { access_token: 'test-token' } },
     });
-    const originalFetch = globalThis.fetch;
     let calls = 0;
-    globalThis.fetch = (async () => {
-      calls += 1;
-      if (calls === 1) {
-        return new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    class FakeXHR {
+      status = 0; responseText = ''; timeout = 0;
+      upload: any = {};
+      onload: any = null; onerror: any = null; ontimeout: any = null; onabort: any = null;
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader() { return null; }
+      send(body: Blob) {
+        calls += 1;
+        const total = body.size;
+        // Byte-level progress like a real slow connection.
+        this.upload.onprogress?.({ lengthComputable: true, loaded: Math.floor(total / 2), total });
+        this.upload.onprogress?.({ lengthComputable: true, loaded: total, total });
+        this.status = 200;
+        this.responseText = calls === 1
+          ? 'null'
+          : JSON.stringify({
+              messageId: 42, fileId: 'file-1', channelId: '-1001', chunkSize: total,
+              signature: 'sig', chunkSha256: 'abc',
+            });
+        this.onload?.();
       }
-      return new Response(JSON.stringify({
-        messageId: 42, fileId: 'file-1', channelId: '-1001', chunkSize: 3,
-        signature: 'sig', chunkSha256: 'abc',
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }) as any;
+    }
+    const originalXHR = globalThis.XMLHttpRequest;
+    (globalThis as any).XMLHttpRequest = FakeXHR;
+    const progressSeen: number[] = [];
     try {
       const ref: any = await uploadService.uploadToTelegram(
-        new File(['abc'], 'foto.jpg', { type: 'image/jpeg' }), undefined,
+        new File(['x'.repeat(1000)], 'foto.jpg', { type: 'image/jpeg' }),
+        (progress) => progressSeen.push(progress),
         '00000000-0000-4000-8000-000000000001');
       expect(calls).toBe(2);
       expect(ref.chunks[0].messageId).toBe(42);
+      // Progress moved through the middle, not only 0% -> done.
+      expect(progressSeen.some((v) => v > 0.2 && v < 0.9)).toBe(true);
     } finally {
-      globalThis.fetch = originalFetch;
+      (globalThis as any).XMLHttpRequest = originalXHR;
       (supabase.auth as any).getSession = originalGetSession;
     }
   }, 20000);

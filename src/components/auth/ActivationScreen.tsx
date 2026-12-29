@@ -3,6 +3,7 @@ import { KeyRound, LogOut, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/services/supabaseClient';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
 import logoAsset from '../../assets/logo.webp';
+import { fetchWithTimeout, isNetworkError, INVITE_CODE_MAX } from '../../lib/robust';
 
 /**
  * Shown after Google sign-in while the account is pending.
@@ -19,18 +20,19 @@ export function ActivationScreen({
   const [error, setError] = useState('');
 
   const activate = async () => {
+    if (busy || !code.trim()) return;
     try {
       setBusy(true); setError('');
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) throw new Error('no session');
-      const res = await fetch('/api/auth/activate', {
+      const res = await fetchWithTimeout('/api/auth/activate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ code }),
-      });
+        body: JSON.stringify({ code: code.trim() }),
+      }, 30_000);
       const data = await res.json().catch(() => ({}));
       if (data.status === 'active') { onActivated(); return; }
       setError(
@@ -39,8 +41,9 @@ export function ActivationScreen({
         : data.status === 'unverified' ? t('activationUnverified')
         : t('activationInvalid'),
       );
-    } catch {
-      setError(t('activationInvalid'));
+    } catch (err) {
+      // A dropped connection must not look like a bad code.
+      setError(isNetworkError(err) ? t('activationNetwork') : t('activationInvalid'));
     } finally {
       setBusy(false);
     }
@@ -53,7 +56,7 @@ export function ActivationScreen({
         <ThemeToggle compact />
       </div>
       <main className="w-full max-w-md bg-surface-2 border border-border-subtle/60 rounded-2xl shadow-2xl p-6 sm:p-8">
-        <div className="flex items-center gap-3 mb-5">
+        <div className="flex items-center gap-3 mb-5 min-w-0">
           <img src={logoAsset} alt="" className="w-10 h-10 object-contain" />
           <div>
             <h1 className="text-xl font-bold text-zinc-100">{t('activationTitle')}</h1>
@@ -68,7 +71,7 @@ export function ActivationScreen({
             onChange={(e) => setCode(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) activate(); }}
             placeholder={t('invitePlaceholder')}
-            autoComplete="one-time-code"
+            autoComplete="one-time-code" maxLength={INVITE_CODE_MAX}
             className="mt-1.5 w-full rounded-lg border border-border-subtle/60 bg-base px-3 py-2.5 text-zinc-100 min-h-[44px] focus:ring-2 focus:ring-indigo-500 focus:outline-none"
           />
         </label>

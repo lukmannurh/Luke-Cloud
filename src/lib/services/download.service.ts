@@ -2,16 +2,16 @@
  * Download service. Bytes come from POST /api/storage/download in
  * segments of at most 4 MB; access is enforced server-side.
  *
- * Large downloads stream to disk when the browser supports it:
- * 1. File System Access API (Chromium desktop) writes each segment
- *    straight to the chosen file.
- * 2. StreamSaver (service worker) streams through /mitm.html.
- * 3. Otherwise segments are collected into a Blob (memory-bound).
+ * Downloads go straight to the browser's default download folder
+ * (no save-location picker). Large downloads stream to disk via
+ * StreamSaver (service worker, /mitm.html) when available;
+ * otherwise segments are collected into a Blob (memory-bound).
  * Preview uses the Blob path and is size-limited by the caller.
  */
 import { supabase } from './supabaseClient';
 import { tOutside } from '../preferences';
 import { openDecryption, encryptionOf, type DecryptionSession } from '../crypto';
+import { fetchWithTimeout, isNetworkError } from '../robust';
 
 export const SEGMENT_BYTES = 4 * 1024 * 1024;
 /** Segments fetched in parallel; writes stay in file order. */
@@ -80,19 +80,35 @@ export class DownloadService {
     headers?: Record<string, string>,
     shareToken?: string,
   ): Promise<{ buffer: ArrayBuffer; totalSize: number }> {
-    const res = await fetch('/api/storage/download', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(headers || (await this.authHeaders())) },
-      body: JSON.stringify({ nodeId, offset, length, shareToken }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({} as any));
-      throw new Error((err as any).error || tOutside('downloadSegmentFailed', { status: res.status }));
+    // Retry transient failures (dropped connection, 429, 5xx) with
+    // backoff and a hard deadline per attempt, so one-bar signal
+    // recovers instead of failing or hanging the whole download.
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetchWithTimeout('/api/storage/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(headers || (await this.authHeaders())) },
+          body: JSON.stringify({ nodeId, offset, length, shareToken }),
+        }, 120_000);
+        if (res.ok) {
+          return {
+            buffer: await res.arrayBuffer(),
+            totalSize: Number(res.headers.get('X-Total-Size') || 0),
+          };
+        }
+        const err = await res.json().catch(() => ({} as any));
+        lastError = new Error((err as any).error || tOutside('downloadSegmentFailed', { status: res.status }));
+        if (res.status !== 429 && res.status < 500) throw lastError;
+      } catch (err: any) {
+        if (lastError && err === lastError) throw err;
+        lastError = isNetworkError(err) ? new Error(tOutside('networkError')) : err;
+      }
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1) ** 2 + Math.random() * 500));
+      }
     }
-    return {
-      buffer: await res.arrayBuffer(),
-      totalSize: Number(res.headers.get('X-Total-Size') || 0),
-    };
+    throw lastError || new Error(tOutside('downloadSegmentFailed', { status: 0 }));
   }
 
   /** Whole file as a Blob. Used for preview; callers enforce a size limit. */
@@ -168,20 +184,6 @@ export class DownloadService {
     mimeType?: string,
     shareToken?: string,
   ): Promise<'file-system' | 'stream-saver' | 'blob' | 'cancelled'> {
-    // Ask for the destination first, while the click still counts as a
-    // user gesture for the File System Access API.
-    let writable: any = null;
-    const picker = (window as any).showSaveFilePicker;
-    if (typeof picker === 'function' && totalSize > 0) {
-      try {
-        const handle = await picker.call(window, { suggestedName: fileName });
-        writable = await handle.createWritable();
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return 'cancelled';
-        writable = null; // fall through to the next method
-      }
-    }
-
     const headers = await this.authHeaders();
     const started = Date.now();
     let offset = 0;
@@ -239,18 +241,6 @@ export class DownloadService {
       return 'blob';
     }
 
-    if (writable) {
-      try {
-        await streamSegments(async (chunk) => { await writable.write(chunk); });
-        await writable.close();
-        onProgress?.(1, 'Done');
-        return 'file-system';
-      } catch (err) {
-        try { await writable.abort(); } catch { /* ignore */ }
-        throw err;
-      }
-    }
-
     if (window.isSecureContext && 'serviceWorker' in navigator) {
       try {
         const streamSaver = (await import('streamsaver')).default as any;
@@ -281,11 +271,11 @@ export class DownloadService {
 
   /** Short-lived signed URL for Range streaming preview. */
   public async previewStreamUrl(nodeId: string, shareToken?: string): Promise<string> {
-    const res = await fetch('/api/storage/preview-token', {
+    const res = await fetchWithTimeout('/api/storage/preview-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(await this.authHeaders()) },
       body: JSON.stringify({ nodeId, shareToken }),
-    });
+    }, 30_000);
     if (!res.ok) {
       const err = await res.json().catch(() => ({} as any));
       throw new Error((err as any).error || tOutside('previewFailed'));
@@ -345,24 +335,6 @@ export class DownloadService {
         onProgress?.((i + 1) / Math.max(1, session.chunkCount));
       }
     };
-    const picker = (window as any).showSaveFilePicker;
-    if (typeof picker === 'function' && meta.originalSize > 0) {
-      try {
-        const handle = await picker.call(window, { suggestedName: node.name });
-        const writable = await handle.createWritable();
-        try {
-          await writePlain(async (c) => { await writable.write(c); });
-          await writable.close();
-          return 'file-system';
-        } catch (err) {
-          try { await writable.abort(); } catch { /* ignore */ }
-          throw err;
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return 'cancelled';
-        if (err?.message === 'WRONG_PASSPHRASE' || err?.message === 'DECRYPT_FAILED') throw err;
-      }
-    }
     if (window.isSecureContext && 'serviceWorker' in navigator && meta.originalSize > 0) {
       try {
         const streamSaver = (await import('streamsaver')).default as any;

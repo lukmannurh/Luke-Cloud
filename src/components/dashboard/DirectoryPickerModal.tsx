@@ -84,7 +84,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
                   ) : <span className="w-3.5 h-3.5" />}
                 </div>
                 <Folder className={`w-4 h-4 ${isSelected ? 'text-blue-500 fill-blue-500/20' : 'text-slate-400 fill-slate-400/20'}`} />
-                <span className="text-sm font-medium truncate">{folder.name}</span>
+                <span className="text-sm font-medium truncate min-w-0" title={folder.name}>{folder.name}</span>
               </div>
               {hasChildren && isExpanded && renderTree(folder.id, depth + 1)}
             </div>
@@ -98,7 +98,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
 
   return (
     <div className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900/90 border border-slate-800 text-slate-100 backdrop-blur-xl rounded-2xl w-full max-w-md shadow-2xl flex flex-col max-h-[80vh] animate-[scaleIn_0.2s_ease-out]">
+      <div className="bg-slate-900/90 border border-slate-800 text-slate-100 backdrop-blur-xl rounded-2xl w-full max-w-md shadow-2xl flex flex-col max-h-[90dvh] animate-[scaleIn_0.2s_ease-out]">
         <div className="p-4 border-b border-slate-800 flex justify-between items-center">
           <h3 className="text-lg font-bold text-slate-100">{title}</h3>
           <button onClick={onClose} aria-label={t('close')} className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none">
@@ -128,10 +128,10 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
           )}
         </div>
 
-        <div className="p-4 border-t border-slate-800 flex justify-end gap-3 bg-slate-900/50 rounded-b-2xl">
+        <div className="p-4 border-t border-slate-800 flex gap-3 bg-slate-900/50 rounded-b-2xl">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-lg font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none text-sm"
+            className="flex-1 px-4 py-2.5 min-h-[44px] rounded-lg font-medium text-slate-300 hover:text-zinc-100 hover:bg-slate-800 transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none text-sm"
           >
             {t('cancel')}
           </button>
@@ -140,7 +140,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
               onConfirm(selectedFolderId);
               onClose();
             }}
-            className="px-4 py-2 rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition-colors shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
+            className="flex-1 px-4 py-2.5 min-h-[44px] rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition-colors shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
           >
             {title === t('moveToTitle') ? t('moveTo') : t('makeCopy')}
           </button>

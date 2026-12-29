@@ -5,8 +5,8 @@ Luke Cloud is a private, invite-only file storage app.
 ## What is stored, and where
 
 - **File contents** are stored with the configured storage provider.
-  Optional per-file encryption can be enabled before upload; without
-  it, the storage provider can technically access file contents.
+  They are not end-to-end encrypted, so the storage provider can
+  technically access file contents.
 - **File metadata** (file and folder names, sizes, owners, sharing
   state, trash state) is stored in the app database.
 - **Account data** (username, display name, email where provided,

@@ -9,6 +9,7 @@ import type { VFSNode } from '../../types';
 import { supabase } from './supabaseClient';
 import { parseParts } from './download.service';
 import { tOutside } from '../preferences';
+import { cleanNodeName, fetchWithTimeout } from '../robust';
 
 export const TRASH_RETENTION_DAYS = 30;
 
@@ -207,7 +208,9 @@ class VFSService {
     return (data || []).map((row) => this.mapRowToNode(row));
   }
 
-  async createFolder(name: string, parentId: string): Promise<VFSNode> {
+  async createFolder(rawName: string, parentId: string): Promise<VFSNode> {
+    const name = cleanNodeName(rawName);
+    if (!name) throw new Error(tOutside('folderNameInvalid'));
     const userId = await this.getUserId();
     const parent = await this.getNode(parentId);
     if (!parent || parent.isDeleted) throw new Error(tOutside('parentNotFound'));
@@ -252,6 +255,7 @@ class VFSService {
     if (!parent || parent.isDeleted) throw new Error(tOutside('parentNotFound'));
     const pid = sanitizeParentId(fileNode.parentId);
 
+    fileNode.name = cleanNodeName(fileNode.name) || 'Untitled';
     // Rename duplicates as "name (1).ext", "name (2).ext", ...
     let base = fileNode.name;
     let extension = '';
@@ -427,11 +431,11 @@ class VFSService {
       while (!deleteFailure && cursor < fileNodes.length) {
         const node = fileNodes[cursor];
         cursor += 1;
-        const res = await fetch('/api/storage/delete', {
+        const res = await fetchWithTimeout('/api/storage/delete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
           body: JSON.stringify({ nodeId: node.id }),
-        });
+        }, 60_000);
         if (!res.ok) {
           deleteFailure = new Error(tOutside('permanentDeleteFailed', { status: res.status }));
         }
@@ -534,7 +538,9 @@ class VFSService {
     });
   }
 
-  async renameNode(nodeId: string, newName: string): Promise<VFSNode> {
+  async renameNode(nodeId: string, rawName: string): Promise<VFSNode> {
+    const newName = cleanNodeName(rawName);
+    if (!newName) throw new Error(tOutside('nameInvalid'));
     if (nodeId === 'root') throw new Error(tOutside('rootProtected'));
     const userId = await this.getUserId();
     const node = await this.getNode(nodeId);

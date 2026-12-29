@@ -25,6 +25,7 @@ import type { TelegramChunk, TelegramRef } from '../../types';
 import { supabase } from './supabaseClient';
 import { formatSize, currentLanguage, tOutside } from '../preferences';
 import { createEncryption, resumeEncryption, cipherSizeFor, ENC_CHUNK_PLAIN, type EncryptionMeta } from '../crypto';
+import { isNetworkError } from '../robust';
 
 export const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024);
 export const CHUNK_BYTES = Math.floor(3.5 * 1024 * 1024);
@@ -81,6 +82,33 @@ function releaseSlot() {
   waiters.shift()?.();
 }
 
+interface ChunkResponse { status: number; data: any; retryAfter: string | null }
+
+/** POST one chunk via XMLHttpRequest so sent bytes are reported
+ *  live (fetch has no upload progress), with a hard deadline. */
+function postChunk(
+  headers: Record<string, string>,
+  body: Blob,
+  onSent: (bytes: number) => void,
+): Promise<ChunkResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/storage/upload');
+    xhr.timeout = 180_000;
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded); };
+    xhr.onload = () => {
+      let data: any = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* handled by caller */ }
+      resolve({ status: xhr.status, data, retryAfter: xhr.getResponseHeader('Retry-After') });
+    };
+    xhr.onerror = () => reject(new Error('network error'));
+    xhr.ontimeout = () => reject(new Error('timeout'));
+    xhr.onabort = () => reject(new Error('timeout'));
+    xhr.send(body);
+  });
+}
+
 export class UploadService {
   public async uploadToTelegram(
     file: File,
@@ -131,6 +159,10 @@ export class UploadService {
 
     const chunks: TelegramChunk[] = new Array(totalParts);
     let doneBytes = 0;
+    // Bytes of chunks currently on the wire, so the percentage
+    // moves continuously instead of jumping chunk by chunk
+    // (a one-chunk file used to sit at 0% then finish).
+    const inFlightBytes = new Map<number, number>();
     for (const [index, chunk] of Object.entries(resume.chunks)) {
       const i = Number(index);
       if (i >= 0 && i < totalParts && chunk?.messageId) {
@@ -141,9 +173,12 @@ export class UploadService {
     const started = Date.now();
     const report = () => {
       if (!onProgress) return;
+      let sent = doneBytes;
+      for (const bytes of inFlightBytes.values()) sent += bytes;
+      sent = Math.min(file.size, sent);
       const secs = Math.max(0.1, (Date.now() - started) / 1000);
-      onProgress(Math.min(1, doneBytes / file.size),
-        `${(doneBytes / secs / 1048576).toFixed(1)} MB/s`);
+      onProgress(Math.min(1, sent / file.size),
+        `${(sent / secs / 1048576).toFixed(1)} MB/s`);
     };
     if (doneBytes > 0) report();
 
@@ -169,25 +204,29 @@ export class UploadService {
         try {
           await acquireSlot();
           try {
-            const res = await fetch('/api/storage/upload', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'X-File-Name': encodeURIComponent(file.name),
-                'X-Part-Index': String(i),
-                'X-File-Type': file.type || '',
-                'X-File-Size': String(encryption ? cipherSizeFor(file.size) : file.size),
-                ...(resume.nodeId ? { 'X-Node-Id': resume.nodeId } : {}),
-                'Content-Type': 'application/octet-stream',
-              },
-              body: blob,
+            // Hard deadline per chunk: airplane mode / one-bar
+            // signal must fail and retry, never hang forever.
+            const plainSize = plainSlice.size;
+            const res = await postChunk({
+              Authorization: `Bearer ${token}`,
+              'X-File-Name': encodeURIComponent(file.name),
+              'X-Part-Index': String(i),
+              'X-File-Type': file.type || '',
+              'X-File-Size': String(encryption ? cipherSizeFor(file.size) : file.size),
+              ...(resume.nodeId ? { 'X-Node-Id': resume.nodeId } : {}),
+              'Content-Type': 'application/octet-stream',
+            }, blob, (sentBytes) => {
+              // Scale ciphertext progress back to plaintext bytes.
+              const ratio = blob.size > 0 ? Math.min(1, sentBytes / blob.size) : 0;
+              inFlightBytes.set(i, Math.round(plainSize * ratio));
+              report();
             });
-            data = await res.json().catch(() => null);
+            data = res.data;
             // A 200 with an empty/null/malformed body (proxy or
             // function hiccup) must retry, never crash reading
             // fields of null and never surface a raw TypeError.
-            if (res.ok && data && Number(data.messageId) > 0 && data.fileId && data.channelId) break;
-            if (res.ok) {
+            if (res.status >= 200 && res.status < 300 && data && Number(data.messageId) > 0 && data.fileId && data.channelId) break;
+            if (res.status >= 200 && res.status < 300) {
               lastError = 'empty storage response';
               data = null;
               continue;
@@ -196,7 +235,7 @@ export class UploadService {
             data = null;
             if (res.status === 429) {
               retryAfterMs = Math.min(30, Math.max(1,
-                Number(res.headers.get('Retry-After') || 2))) * 1000;
+                Number(res.retryAfter || 2))) * 1000;
             } else if (res.status < 500) {
               break;
             }
@@ -204,7 +243,9 @@ export class UploadService {
             releaseSlot();
           }
         } catch (err: any) {
-          lastError = err?.message || 'network error';
+          lastError = isNetworkError(err)
+            ? tOutside('networkError')
+            : (err?.message || tOutside('networkError'));
           data = null;
         }
         if (attempt < 3 && !failure) {
@@ -212,7 +253,9 @@ export class UploadService {
           await new Promise((r) => setTimeout(r, backoff + Math.random() * 500));
         }
       }
+      inFlightBytes.delete(i);
       if (!data) {
+        report();
         throw new Error(tOutside('uploadPartFailed', { part: i + 1, total: totalParts, error: lastError }));
       }
       const chunk: TelegramChunk = {

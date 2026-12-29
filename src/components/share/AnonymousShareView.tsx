@@ -9,6 +9,7 @@ import { Card } from '../ui/Card';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
 const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ default: m.FilePreview })));
 import { effectiveSize } from '../../lib/crypto';
+import { withTimeout } from '../../lib/robust';
 
 function mapNode(data: any): VFSNode {
   return {
@@ -54,10 +55,10 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
     setLoading(true);
     try {
       const tokenHash = await sha256Hex(shareToken);
-      const { data, error: rpcErr } = await supabase.rpc('get_shared_node', {
+      const { data, error: rpcErr } = await withTimeout(supabase.rpc('get_shared_node', {
         p_token_hash: tokenHash,
         p_child_id: childId || null,
-      });
+      }), 20_000) as any;
       if (rpcErr || !data?.node) throw new Error('not found');
       setNode(mapNode(data.node));
       setChildren((data.children || []).map(mapNode));
@@ -81,6 +82,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
   );
 
   const doDownload = async (target: VFSNode, pass?: string) => {
+    if (downloadStatus === 'downloading') return;
     try {
       setDownloadStatus('downloading');
       setDownloadPct(0);
@@ -121,7 +123,11 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
         {toolbar}
         <Card className="max-w-md w-full p-6 text-center border border-rose-500/20 bg-surface-2 rounded-2xl">
           <p className="text-rose-400 font-medium mb-2">{t('sharedUnavailable')}</p>
-          <p className="text-zinc-400 text-sm">{error || t('sharedNotFound')}</p>
+          <p className="text-zinc-400 text-sm break-all">{error || t('sharedNotFound')}</p>
+          <button type="button" onClick={() => load()}
+            className="mt-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-5 min-h-[44px]">
+            {t('retry')}
+          </button>
         </Card>
       </div>
     );
@@ -158,7 +164,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
                   {child.type === 'folder'
                     ? <FolderIcon className="w-5 h-5 text-indigo-400 shrink-0" />
                     : <FileIcon className="w-5 h-5 text-zinc-400 shrink-0" />}
-                  <div className="overflow-hidden flex-1">
+                  <div className="overflow-hidden flex-1 min-w-0">
                     <p className="text-sm font-medium text-zinc-200 truncate flex items-center gap-1.5">
                       {child.encryption && <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-label={t('encrypted')} />}
                       <span className="truncate">{child.name}</span>
@@ -219,7 +225,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
       )}
 
       {passphraseFor && (
-        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[90] bg-black/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="bg-surface-2 rounded-2xl w-full max-w-sm border border-border-subtle/60 p-6">
             <h3 className="text-lg font-semibold text-zinc-100 mb-2 flex items-center gap-2">
               <Lock className="w-5 h-5 text-indigo-400" /> {t('encrypted')}

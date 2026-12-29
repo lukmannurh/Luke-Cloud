@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { VFSNode } from '../../types';
 import { Card } from '../ui/Card';
 import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, MoreVertical } from 'lucide-react';
@@ -11,6 +11,7 @@ const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ def
 const DirectoryPickerModal = lazy(() => import('./DirectoryPickerModal').then(m => ({ default: m.DirectoryPickerModal })));
 import { effectiveSize, encryptionOf } from '../../lib/crypto';
 import { Lock } from 'lucide-react';
+import { cleanNodeName, NODE_NAME_MAX } from '../../lib/robust';
 
 
 const getFileIconInfo = (filename: string) => {
@@ -73,6 +74,7 @@ export function FileExplorer({
   const [renameNode, setRenameNode] = useState<VFSNode | null>(null);
   const [renameInput, setRenameInput] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const shareBusyRef = useRef(false);
   const [pickerModalNode, setPickerModalNode] = useState<{ node: VFSNode, type: 'copy' | 'move' } | null>(null);
   // Incremental rendering: a folder with thousands of files used to
   // mount every card (and a Radix menu) at once. Render in pages of
@@ -151,7 +153,7 @@ export function FileExplorer({
           // Handled by App.tsx drop zone if global, but we highlight the empty state
         }}
       >
-        <div className={`p-12 text-center border-2 border-dashed rounded-xl max-w-md w-full transition-colors ${dragOverFolderId === 'global_empty' ? 'border-indigo-500 bg-indigo-500/10' : 'border-border-subtle/60 bg-surface-2'}`}>
+        <div className={`p-6 sm:p-12 text-center border-2 border-dashed rounded-xl max-w-md w-full transition-colors ${dragOverFolderId === 'global_empty' ? 'border-indigo-500 bg-indigo-500/10' : 'border-border-subtle/60 bg-surface-2'}`}>
           <div className="w-16 h-16 rounded-full bg-surface-3/40 flex items-center justify-center mx-auto mb-4">
             <svg className="w-8 h-8 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
@@ -230,6 +232,8 @@ export function FileExplorer({
               <DropdownMenu.Item
                 onClick={async (e) => {
                   e.stopPropagation();
+                  if (shareBusyRef.current) return;
+                  shareBusyRef.current = true;
                   try {
                     const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
                     const token = btoa(String.fromCharCode(...tokenBytes))
@@ -242,13 +246,21 @@ export function FileExplorer({
                     });
                     if (error || !expiresAt) throw error || new Error('share failed');
                     const link = window.location.origin + '/share/' + token;
-                    await navigator.clipboard.writeText(link);
-                    setToastMessage(t('publicLinkCopied') + ' ' + t('shareExpiresNote'));
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      setToastMessage(t('publicLinkCopied') + ' ' + t('shareExpiresNote'));
+                    } catch {
+                      // Clipboard permission denied: show the link
+                      // instead of pretending creation failed.
+                      setToastMessage(t('shareLinkManual', { link }));
+                    }
                   } catch(err) {
                     console.error('Failed to create share link', err);
                     setToastMessage(t('shareLinkFailed'));
+                  } finally {
+                    shareBusyRef.current = false;
                   }
-                  setTimeout(() => setToastMessage(null), 4000);
+                  setTimeout(() => setToastMessage(null), 8000);
                 }}
                 className="w-full text-left px-4 py-2.5 hover:bg-surface-3/40 text-zinc-300 transition-colors flex items-center gap-2 cursor-pointer outline-none"
               >
@@ -303,7 +315,7 @@ export function FileExplorer({
             <div
               key={folder.id}
               onClick={() => onNavigateFolder(folder.id)}
-              className="text-left cursor-pointer focus:outline-none relative w-full h-[160px] shrink-0"
+              className="text-left cursor-pointer focus:outline-none relative w-full min-h-[160px] shrink-0 min-w-0"
               onDragOver={(e) => e.preventDefault()}
               onDragEnter={() => setDragOverFolderId(folder.id)}
               onDragLeave={() => setDragOverFolderId(null)}
@@ -316,14 +328,14 @@ export function FileExplorer({
                 }
               }}
             >
-              <Card hoverable className={`h-full flex flex-col p-4 bg-surface-2 hover:bg-surface-hover cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === folder.id ? 'border-2 border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : dragOverFolderId === folder.id ? 'border-2 border-indigo-500 ' : 'border border-border-subtle/40'}`}>
+              <Card hoverable className={`h-full min-h-[160px] flex flex-col p-4 bg-surface-2 overflow-hidden hover:bg-surface-hover cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === folder.id ? 'border-2 border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : dragOverFolderId === folder.id ? 'border-2 border-indigo-500 ' : 'border border-border-subtle/40'}`}>
                 <div className="flex justify-between items-start mb-3">
                   <div className="flex items-center justify-center p-2 bg-base/60 rounded-lg border border-border-subtle/40">
                     <Folder className="w-8 h-8 text-zinc-400 fill-zinc-500/20" />
                   </div>
                   {renderContextMenu(folder)}
                 </div>
-                <div className="font-medium text-zinc-200 text-sm line-clamp-2 mt-auto" title={folder.name}>
+                <div className="font-medium text-zinc-200 text-sm line-clamp-2 mt-auto break-all min-w-0" title={folder.name}>
                   {folder.name}
                 </div>
               </Card>
@@ -336,13 +348,13 @@ export function FileExplorer({
               <div
                 key={file.id}
                 onClick={() => setPreviewNode(file)}
-                className="text-left cursor-pointer focus:outline-none relative w-full h-[160px] shrink-0"
+                className="text-left cursor-pointer focus:outline-none relative w-full min-h-[160px] shrink-0 min-w-0"
                 draggable={true}
                 onDragStart={(e) => {
                   e.dataTransfer.setData("text/plain", file.id);
                 }}
               >
-                <Card hoverable className={`h-full flex flex-col p-4 bg-surface-2 hover:bg-surface-hover border cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === file.id ? 'border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : 'border-border-subtle/40'}`}>
+                <Card hoverable className={`h-full min-h-[160px] flex flex-col p-4 bg-surface-2 overflow-hidden hover:bg-surface-hover border cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === file.id ? 'border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : 'border-border-subtle/40'}`}>
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center justify-center p-2 bg-base/60 rounded-lg border border-border-subtle/40">
                       {icon}
@@ -351,9 +363,9 @@ export function FileExplorer({
                       {renderContextMenu(file)}
                     </div>
                   </div>
-                  <div className="font-medium text-zinc-200 text-sm line-clamp-2 mb-1 flex items-center gap-1.5" title={file.name}>
+                  <div className="font-medium text-zinc-200 text-sm line-clamp-2 mb-1 flex items-start gap-1.5 min-w-0" title={file.name}>
                     {encryptionOf(file) && <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-label={t('encrypted')} />}
-                    <span className="line-clamp-2">{file.name}</span>
+                    <span className="line-clamp-2 break-all min-w-0">{file.name}</span>
                   </div>
                   <div className="text-xs text-zinc-400 mt-auto font-medium">
                     {formatSize(effectiveSize(file))}
@@ -389,11 +401,11 @@ export function FileExplorer({
                   }
                 }}
               >
-                <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden">
+                <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden min-w-0">
                   <div className={`flex items-center justify-center p-1.5 rounded-lg shrink-0 ${dragOverFolderId === folder.id ? 'bg-indigo-500/20' : 'bg-base/60 border border-border-subtle/40'}`}>
                     <Folder className={`w-5 h-5 ${dragOverFolderId === folder.id ? 'text-indigo-400' : 'text-zinc-400 fill-zinc-500/20'}`} />
                   </div>
-                  <span className="font-medium text-zinc-200 truncate text-sm" title={folder.name}>{folder.name}</span>
+                  <span className="font-medium text-zinc-200 truncate text-sm min-w-0" title={folder.name}>{folder.name}</span>
                 </div>
                 <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{folder.size ? formatSize(folder.size) : '--'}</div>
                 <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{folder.modifiedAt ? formatDateShort(folder.modifiedAt) : '--'}</div>
@@ -413,11 +425,11 @@ export function FileExplorer({
                     e.dataTransfer.setData("text/plain", file.id);
                   }}
                 >
-                  <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden">
+                  <div className="col-span-6 md:col-span-7 flex items-center gap-3 overflow-hidden min-w-0">
                     <div className="flex items-center justify-center p-1.5 bg-base/60 border border-border-subtle/40 rounded-lg shrink-0">
                       {icon && <span className="[&>svg]:w-5 [&>svg]:h-5">{icon}</span>}
                     </div>
-                    <span className="font-medium text-zinc-200 truncate text-sm" title={file.name}>{file.name}</span>
+                    <span className="font-medium text-zinc-200 truncate text-sm min-w-0" title={file.name}>{file.name}</span>
                   </div>
                   <div className="col-span-3 md:col-span-2 text-right text-xs text-zinc-400 font-medium">{formatSize(effectiveSize(file))}</div>
                   <div className="col-span-3 md:col-span-2 hidden md:block text-right text-xs text-zinc-400 font-medium">{file.modifiedAt ? formatDateShort(file.modifiedAt) : '--'}</div>
@@ -447,7 +459,7 @@ export function FileExplorer({
           siblings={allFiles}
           onClose={() => setPreviewNode(null)}
           onNavigate={(n) => setPreviewNode(n)}
-          onDownload={(n) => setDownloadConfirmNode(n)}
+          onDownload={(n) => { setPreviewNode(null); onDownloadFile(n); }}
         />
         </Suspense>
       )}
@@ -515,7 +527,7 @@ export function FileExplorer({
                 
                 <div>
                   <label className="text-xs text-zinc-400 block mb-0.5">{t('type')}</label>
-                  <div className="text-sm text-zinc-300">{infoNode.type === 'folder' ? t('folder') : (infoNode.mimeType || t('file'))}</div>
+                  <div className="text-sm text-zinc-300 break-all">{infoNode.type === 'folder' ? t('folder') : (infoNode.mimeType || t('file'))}</div>
                 </div>
 
                 <div>
@@ -525,7 +537,7 @@ export function FileExplorer({
 
                 <div>
                   <label className="text-xs text-zinc-400 block mb-0.5">{t('location')}</label>
-                  <div className="text-sm text-zinc-300">{infoNode.path.replace(`/${infoNode.name}`, '') || t('myDrive')}</div>
+                  <div className="text-sm text-zinc-300 break-all">{infoNode.path.replace(`/${infoNode.name}`, '') || t('myDrive')}</div>
                 </div>
 
                 <div>
@@ -561,33 +573,33 @@ export function FileExplorer({
             <input 
               id="rename-input"
               type="text" 
-              value={renameInput}
+              value={renameInput} maxLength={NODE_NAME_MAX}
               onChange={(e) => setRenameInput(e.target.value)}
               aria-label={t('name')}
               className="w-full px-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-lg text-slate-100 placeholder-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all mb-6 font-medium"
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  onRenameNode(renameNode, renameInput);
+                if (e.key === 'Enter' && cleanNodeName(renameInput)) {
+                  onRenameNode(renameNode, cleanNodeName(renameInput));
                   setRenameNode(null);
                 }
               }}
             />
-            <div className="flex justify-end gap-3 w-full">
+            <div className="flex gap-3 w-full">
               <button
                 type="button"
                 onClick={() => setRenameNode(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all focus:ring-2 focus:ring-slate-600 focus:outline-none"
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium text-slate-300 hover:text-zinc-100 hover:bg-slate-800 rounded-lg transition-all focus:ring-2 focus:ring-slate-600 focus:outline-none"
               >
                 {t('cancel')}
               </button>
               <button
-                type="button"
+                type="button" disabled={!cleanNodeName(renameInput)}
                 onClick={() => {
-                  onRenameNode(renameNode, renameInput);
+                  onRenameNode(renameNode, cleanNodeName(renameInput));
                   setRenameNode(null);
                 }}
-                className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                className="flex-1 px-4 py-2.5 min-h-[44px] text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg transition-all shadow-md focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               >
                 {t('save')}
               </button>
@@ -598,9 +610,9 @@ export function FileExplorer({
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 left-6 z-[70] bg-slate-800 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-3 animate-[slideUp_0.3s_ease-out]">
-          <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span className="text-sm font-medium">{toastMessage}</span>
+        <div role="status" className="fixed left-4 right-4 bottom-24 md:left-6 md:right-auto md:bottom-6 md:max-w-sm z-[100] bg-surface-2 border border-border-subtle text-zinc-100 px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 animate-[slideUp_0.3s_ease-out]">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 mt-1.5"></span>
+          <span className="text-sm font-medium break-all min-w-0">{toastMessage}</span>
         </div>
       )}
 

@@ -24,7 +24,7 @@
   ],
   "lang": "en",
   "name": "Luke Cloud",
-  "orientation": "portrait",
+  "orientation": "any",
   "scope": "/",
   "short_name": "Luke Cloud",
   "start_url": "/",

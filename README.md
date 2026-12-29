@@ -37,17 +37,14 @@ Live: https://luke-cloud.vercel.app
 - Share links per file or folder: random capability tokens (only the
   hash is stored), 30-day expiry, rotation on re-share, revocable
   for a whole folder subtree
-- Optional client-side encryption per file (AES-GCM, PBKDF2
-  passphrase that never leaves the device)
 - English and Bahasa Indonesia interface, light and dark themes
   (default follows the system)
 - PWA: installable on a phone home screen, with an offline page
 
 ## Security
 
-- Optional per-file AES-GCM encryption is available before upload.
-  A forgotten passphrase cannot be recovered. See
-  [PRIVACY.md](PRIVACY.md).
+- Files are not end-to-end encrypted. See [PRIVACY.md](PRIVACY.md)
+  for where file contents are stored.
 - Storage credentials stay on the server. Row-level security
   limits each user to their own files and items shared with them.
 - Invite and recovery codes are single-use and stored as hashes.

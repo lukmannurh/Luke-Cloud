@@ -4,6 +4,10 @@ import { supabase } from '../../lib/services/supabaseClient';
 import { Eye, EyeOff, CheckCircle2, Copy, Zap, AlertTriangle } from 'lucide-react';
 import logoAsset from '../../assets/logo.webp';
 import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
+import {
+  usernameProblem, passwordProblem, cleanDisplayName, classifyAuthError,
+  DISPLAY_NAME_MAX, PASSWORD_MAX, INVITE_CODE_MAX,
+} from '../../lib/robust';
 
 type Mode = 'signIn' | 'signUp' | 'recovery';
 
@@ -41,31 +45,38 @@ export function BetterAuthForm() {
     if (!description) return;
     let decoded = description.replace(/\+/g, ' ');
     try { decoded = decodeURIComponent(decoded); } catch { /* keep raw text */ }
-    if (/invite|not registered|registered accounts/i.test(decoded)) {
-      setError(t('googleRejected'));
-    } else {
-      setError(decoded);
-    }
+    // Never show the raw provider text (it can contain internal
+    // wording); map it to a message the user can act on.
+    setError(t(classifyAuthError(decoded) === 'inviteInvalid' ? 'googleRejected' : classifyAuthError(decoded)));
     window.history.replaceState(null, '', window.location.pathname);
     // Run once on mount; t is stable enough for this message.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const mapAuthError = (message: string): string => {
-    if (/invite|not registered|registered accounts/i.test(message)) return t('inviteInvalid');
-    if (/already registered|already exists/i.test(message)) return t('usernameTaken');
-    if (/invalid login credentials/i.test(message)) return t('signInFailed');
-    return message || t('authFailed');
-  };
+  const mapAuthError = (message: string): string => t(classifyAuthError(message));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return; // double tap / Enter spam: one request only
+    // Validate everything before any network call: a sign-up that
+    // fails after the invite check would burn the one-time code.
+    if (mode !== 'signIn') {
+      const uProblem = usernameProblem(username);
+      if (uProblem) { setError(t(uProblem)); return; }
+    } else if (!username.trim()) { setError(t('usernameTooShort')); return; }
+    if (mode !== 'signIn') {
+      const pProblem = passwordProblem(password);
+      if (pProblem) { setError(t(pProblem)); return; }
+    }
+    if (isSignUp && !cleanDisplayName(name)) { setError(t('nameEmpty')); return; }
+    if (isSignUp && !inviteCode.trim()) { setError(t('inviteInvalid')); return; }
     setLoading(true);
     setError('');
     setSuccess('');
     try {
       if (mode === 'recovery') {
-        if (password.length < 8) { setError(t('passwordTooShort')); return; }
+        const rp = passwordProblem(password);
+        if (rp) { setError(t(rp)); return; }
         if (password !== confirmPassword) { setError(t('passwordMismatch')); return; }
         const res = await fetch('/api/auth/recovery', {
           method: 'POST',
@@ -94,7 +105,7 @@ export function BetterAuthForm() {
         const { error: signUpError } = await authClient.signUp.email({
           email: `${normalizedUsername}@lukman.cloud`,
           password,
-          name: name || username,
+          name: cleanDisplayName(name) || normalizedUsername,
           username: normalizedUsername,
           inviteCode: inviteCode.trim(),
         });
@@ -146,6 +157,8 @@ export function BetterAuthForm() {
   };
 
   const handleGuestConfirm = async () => {
+    if (isGuestLoading) return;
+    if (!inviteCode.trim()) { setError(t('inviteInvalid')); return; }
     setIsGuestLoading(true);
     setError('');
     try {
@@ -232,7 +245,7 @@ export function BetterAuthForm() {
 
           <div className="rounded-3xl bg-surface-2 ring-1 ring-border-subtle backdrop-blur-xl border border-border-strong p-6 sm:p-7 space-y-5 w-full">
             {error && (
-              <div role="alert" className="flex items-start gap-2 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400">
+              <div role="alert" className="flex items-start gap-2 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400 break-words">
                 <AlertTriangle className="size-4 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
@@ -272,7 +285,7 @@ export function BetterAuthForm() {
                   <input
                     id="guest-invite"
                     type="text"
-                    value={inviteCode}
+                    value={inviteCode} maxLength={INVITE_CODE_MAX} autoComplete="one-time-code"
                     onChange={(e) => setInviteCode(e.target.value)}
                     className={inputClass}
                     placeholder={t('invitePlaceholder')}
@@ -301,14 +314,14 @@ export function BetterAuthForm() {
                   {isSignUp && (
                     <div className="space-y-1.5">
                       <label htmlFor="name" className={labelClass}>{t('fullName')}</label>
-                      <input id="name" type="text" required value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder={t('yourName')} />
+                      <input id="name" type="text" required maxLength={DISPLAY_NAME_MAX} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder={t('yourName')} />
                     </div>
                   )}
                   <div className="space-y-1.5">
                     <label htmlFor="username" className={labelClass}>{t('username')}</label>
                     <input
                       id="username" type="text" autoComplete="username" required
-                      pattern="[a-zA-Z0-9_]+" title={t('usernamePattern')}
+                      title={t('usernamePattern')} maxLength={64}
                       value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())}
                       className={inputClass} placeholder="username"
                     />
@@ -318,7 +331,7 @@ export function BetterAuthForm() {
                       <label htmlFor="recovery-code" className={labelClass}>{t('recoveryCode')}</label>
                       <input
                         id="recovery-code" type="text" required autoComplete="off"
-                        value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                        maxLength={40} value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
                         className={`${inputClass} font-mono`} placeholder="LUKE-XXXXX-XXXXX-XXXXX-XXXXX"
                       />
                     </div>
@@ -332,7 +345,7 @@ export function BetterAuthForm() {
                         id="password"
                         type={showPassword ? 'text' : 'password'}
                         autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
-                        required value={password} onChange={(e) => setPassword(e.target.value)}
+                        required maxLength={PASSWORD_MAX} value={password} onChange={(e) => setPassword(e.target.value)}
                         className={`${inputClass} pr-11`} placeholder="••••••••"
                       />
                       <button
@@ -349,7 +362,7 @@ export function BetterAuthForm() {
                     <div className="space-y-1.5">
                       <label htmlFor="confirm-password" className={labelClass}>{t('confirmNewPassword')}</label>
                       <input
-                        id="confirm-password" type="password" autoComplete="new-password" required
+                        id="confirm-password" type="password" autoComplete="new-password" required maxLength={PASSWORD_MAX}
                         value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
                         className={inputClass} placeholder="••••••••"
                       />
@@ -359,7 +372,7 @@ export function BetterAuthForm() {
                     <div className="space-y-1.5">
                       <label htmlFor="invite" className={labelClass}>{t('inviteCode')}</label>
                       <input
-                        id="invite" type="text" required value={inviteCode}
+                        id="invite" type="text" required maxLength={INVITE_CODE_MAX} autoComplete="one-time-code" value={inviteCode}
                         onChange={(e) => setInviteCode(e.target.value)}
                         className={inputClass} placeholder={t('invitePlaceholder')}
                       />

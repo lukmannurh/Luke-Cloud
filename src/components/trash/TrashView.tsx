@@ -6,6 +6,7 @@ import { usePreferences } from '../../lib/preferences';
 const FilePreview = lazy(() => import('../preview/FilePreview').then(m => ({ default: m.FilePreview })));
 import { downloadService } from '../../lib/services/download.service';
 import { effectiveSize } from '../../lib/crypto';
+import { isNetworkError } from '../../lib/robust';
 
 let trashCache: VFSNode[] | null = null;
 
@@ -32,7 +33,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       trashCache = roots;
       setItems(roots);
     } catch (err: any) {
-      setMessage({ ok: false, text: t('actionFailed', { error: err?.message || '' }) });
+      setMessage({ ok: false, text: isNetworkError(err) ? t('networkError') : t('actionFailed', { error: '' }).replace(': ', '') });
     } finally {
       setLoading(false);
     }
@@ -49,7 +50,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       await load();
       onChanged?.();
     } catch (err: any) {
-      setMessage({ ok: false, text: t('actionFailed', { error: err?.message || '' }) });
+      setMessage({ ok: false, text: isNetworkError(err) ? t('networkError') : t('actionFailed', { error: '' }).replace(': ', '') });
     } finally {
       setBusyId(null);
       setConfirm(null);
@@ -84,7 +85,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       </div>
 
       {message && (
-        <p className={`text-sm rounded-xl border px-4 py-3 ${
+        <p className={`text-sm rounded-xl border px-4 py-3 break-all ${
           message.ok
             ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
             : 'text-red-400 border-red-500/30 bg-red-500/10'
@@ -168,7 +169,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
             try {
               await downloadService.downloadNodeToDevice(n.id, n.size || 0, n.name, undefined, n.mimeType);
             } catch (err: any) {
-              setMessage({ ok: false, text: t('actionFailed', { error: err?.message || '' }) });
+              setMessage({ ok: false, text: isNetworkError(err) ? t('networkError') : t('actionFailed', { error: '' }).replace(': ', '') });
             }
           }}
         />
@@ -176,20 +177,20 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       )}
       {confirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
-          <div className="bg-surface-2 rounded-2xl shadow-2xl w-full max-w-sm border border-border-subtle/60 p-6">
+          <div className="bg-surface-2 rounded-2xl shadow-2xl w-full max-w-sm border border-border-subtle/60 p-6 max-h-[90dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-zinc-100 mb-2">
               {confirm.emptyAll ? t('emptyTrashTitle') : t('deleteForeverTitle')}
             </h3>
-            <p className="text-sm text-zinc-400">
+            <p className="text-sm text-zinc-400 break-all">
               {confirm.emptyAll
                 ? t('emptyTrashHint')
                 : t('deleteForeverHint', { name: confirm.node?.name || '' })}
             </p>
-            <div className="flex justify-end gap-3 mt-6">
+            <div className="flex gap-3 mt-6">
               <button
                 type="button"
                 onClick={() => setConfirm(null)}
-                className="rounded-lg px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-overlay/5 min-h-[44px]"
+                className="flex-1 rounded-lg px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-overlay/5 min-h-[44px] border border-border-subtle/60"
               >
                 {t('cancel')}
               </button>
@@ -204,7 +205,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
                     run(node.id, () => vfsService.permanentDeleteNode(node.id), t('deletedForever', { name: node.name }));
                   }
                 }}
-                className="rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-4 py-2.5 text-sm font-medium min-h-[44px]"
+                className="flex-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-4 py-2.5 text-sm font-medium min-h-[44px]"
               >
                 {confirm.emptyAll ? t('emptyTrash') : t('deleteForever')}
               </button>

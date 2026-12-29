@@ -45,7 +45,7 @@ export function StorageNodes({
     <div className="flex flex-col gap-6 w-full animate-[fadeIn_0.4s_ease-out]">
       {/* Page header */}
       <header className="max-w-3xl mb-8">
-        <h1 className="text-3xl md:text-4xl font-semibold text-white tracking-tight leading-none">
+        <h1 className="text-3xl md:text-4xl font-semibold text-zinc-100 tracking-tight leading-none">
           {t('storage')}
         </h1>
       </header>
@@ -124,7 +124,7 @@ export function StorageNodes({
             iconBg: 'bg-sky-500/10 text-sky-400',
             label: t('storedOn'),
             value: 'Telegram',
-            sub: t('notEncrypted'),
+            sub: t('storageNote'),
           },
         ].map(({ icon, iconBg, label, value, sub }) => (
           <div key={label} className="rounded-2xl bg-surface-2/30 ring-1 ring-overlay/5 border border-border-subtle/30 p-5">
