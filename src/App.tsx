@@ -1229,7 +1229,7 @@ export default function App() {
 
                 return (
                     <div className="flex flex-col gap-6 w-full ">
-                      <div className="flex flex-col md:flex-row gap-2 md:gap-3 w-full items-stretch md:items-center">
+                      <div className="flex flex-col lg:flex-row gap-2 lg:gap-3 w-full items-stretch lg:items-center flex-wrap">
                         {/* + New Button Dropdown */}
                         <div className="relative shrink-0" ref={newMenuRef}>
                           <button
@@ -1287,7 +1287,7 @@ export default function App() {
                         </div>
 
                         {/* Search Bar - Streamlined into Toolbar */}
-                        <div className="flex-1 relative group min-w-0 w-full md:w-auto">
+                        <div className="flex-1 relative group min-w-[180px] w-full lg:w-auto">
                           <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
                             <svg className="w-5 h-5 text-slate-400 group-focus-within:text-blue-500 transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -1332,7 +1332,7 @@ export default function App() {
                             }}
                             onFocus={() => setIsSearchFocused(true)}
                             onBlur={() => setTimeout(() => setIsSearchFocused(false), 200)}
-                            className="w-full md:w-64 min-h-[44px] bg-base/60 hover:bg-surface-3/40 focus:bg-surface-2 text-zinc-100 placeholder-zinc-400 text-sm rounded-full focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border focus:border-indigo-500 border border-border-subtle/60 pl-11 pr-4 py-2.5 transition-all"
+                            className="w-full min-h-[44px] bg-base/60 hover:bg-surface-3/40 focus:bg-surface-2 text-zinc-100 placeholder-zinc-400 text-sm rounded-full focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border focus:border-indigo-500 border border-border-subtle/60 pl-11 pr-4 py-2.5 transition-all"
                           />
                           
                           {/* Search Results Dropdown */}
