@@ -1,8 +1,8 @@
 {
   "name": "luke-cloud",
   "private": true,
-  "version": "0.1.0",
-  "description": "Private file storage PWA: files as Telegram documents, metadata in Supabase. Not end-to-end encrypted.",
+  "version": "1.0.0",
+  "description": "Private cloud storage PWA with file sharing, previews, and offline support.",
   "type": "module",
   "scripts": {
     "dev": "vite --force",
