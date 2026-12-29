@@ -436,6 +436,7 @@ export default function App() {
           path.includes('profile') ? 'profile' :
           path.includes('trash') ? 'trash' :
           path.includes('dashboard') ? 'dashboard' :
+          path.includes('admin') ? 'admin' :
           (path.includes('storage') || path.includes('nodes')) ? 'nodes' : 'vfs'
         );
       } else {
@@ -822,10 +823,18 @@ export default function App() {
   }, [searchQuery, allFlattenedNodes, typeFilter]);
 
   // VFS Navigation
+  const pushFolderUrl = (folderId: string) => {
+    const url = folderId === 'root' ? '/files' : `/files?folder=${encodeURIComponent(folderId)}`;
+    if (window.location.pathname + window.location.search !== url) {
+      window.history.pushState(null, '', url);
+    }
+  };
+
   const handleNavigateFolder = (folderId: string) => {
     if (folderId === 'root') {
       setCurrentFolderId('root');
       setBreadcrumbs([{ id: 'root', name: 'My Drive' }]);
+      pushFolderUrl('root');
       return;
     }
     const folderNode = allFlattenedNodes.find(n => n.id === folderId);
@@ -840,11 +849,13 @@ export default function App() {
         current = allFlattenedNodes.find(n => n.id === current.parentId);
       }
       setBreadcrumbs([{ id: 'root', name: 'My Drive' }, ...newBreadcrumbs]);
+      pushFolderUrl(folderId);
     }
   };
 
   const handleBreadcrumbNavigate = (id: string) => {
     setCurrentFolderId(id);
+    pushFolderUrl(id);
     const index = breadcrumbs.findIndex(b => b.id === id);
     if (index !== -1) {
       setBreadcrumbs(breadcrumbs.slice(0, index + 1));
