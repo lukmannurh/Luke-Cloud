@@ -18,7 +18,7 @@ Live: https://luke-cloud.vercel.app
   the upload starts. Note the practical cost: at 1 MB/s a 1.8 GB
   upload takes about 30 minutes, and the tab must stay open
 - Large downloads stream to disk where the browser supports it
-  (File System Access or a service-worker stream), fetched in
+  to the browser's default download folder, fetched in
   parallel 4 MB segments and written in order
 - Drive-style preview for images, video, audio, PDF, and text
   files, with zoom, seeking, and page navigation where relevant
@@ -28,6 +28,9 @@ Live: https://luke-cloud.vercel.app
   chunk moves to another worker
 - Files are organized by type: documents, images, videos,
   archives, and everything else
+- First-visit setup: language (Indonesian or English), theme
+  (light, dark, or follow the device), and text size, chosen once
+  and changeable later in Profile
 - Invite-only registration: one-time invite codes, one account per
   code, codes expire after 7 days. New Google accounts stay pending
   (no file access) until they enter a one-time invite code
