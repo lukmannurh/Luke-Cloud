@@ -6,6 +6,8 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
 const LANG_KEY = 'luke-cloud-language';
+const TEXT_SIZE_KEY = 'luke-cloud-text-size';
+export type TextSize = 'normal' | 'large';
 const THEME_KEY = 'luke-cloud-theme';
 
 export const translations = {
@@ -217,6 +219,11 @@ export const translations = {
     shareLinkManual: 'Share link created. Copy it manually: {link}',
     activationNetwork: 'Connection problem while activating. Check your internet and try again; the code is not used up by a failed connection.',
     sessionSlow: 'Connection is slow. Still checking your session...',
+    welcomeTitle: 'Welcome to Luke Cloud',
+    welcomeHint: 'Choose how the app looks. You can change this later in Profile.',
+    welcomeStart: 'Start', welcomeSkip: 'Skip',
+    themePhone: 'Follow phone', textSize: 'Text size',
+    textNormal: 'Normal', textLarge: 'Large',
   },
   id: {
     appName: 'Luke Cloud',
@@ -418,6 +425,11 @@ export const translations = {
     shareLinkManual: 'Tautan berbagi dibuat. Salin manual: {link}',
     activationNetwork: 'Koneksi bermasalah saat aktivasi. Periksa internet lalu coba lagi; kode tidak hangus karena koneksi gagal.',
     sessionSlow: 'Koneksi lambat. Sesi masih diperiksa...',
+    welcomeTitle: 'Selamat datang di Luke Cloud',
+    welcomeHint: 'Pilih tampilan aplikasi. Bisa diubah lagi nanti di Profil.',
+    welcomeStart: 'Mulai', welcomeSkip: 'Lewati',
+    themePhone: 'Ikuti HP', textSize: 'Ukuran teks',
+    textNormal: 'Normal', textLarge: 'Besar',
   },
 } as const;
 
@@ -490,6 +502,8 @@ function applyTheme(resolved: ResolvedTheme) {
 }
 
 interface PreferencesValue {
+  textSize: TextSize;
+  setTextSize: (size: TextSize) => void;
   language: Language;
   setLanguage: (lang: Language) => void;
   themePreference: ThemePreference;
@@ -505,6 +519,13 @@ const PreferencesContext = createContext<PreferencesValue | null>(null);
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => currentLanguage());
+  const [textSize, setTextSizeState] = useState<TextSize>(() => {
+    try { return localStorage.getItem(TEXT_SIZE_KEY) === 'large' ? 'large' : 'normal'; }
+    catch { return 'normal'; }
+  });
+  useEffect(() => {
+    document.documentElement.style.fontSize = textSize === 'large' ? '18px' : '16px';
+  }, [textSize]);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => storedTheme());
   const [systemLight, setSystemLight] = useState<boolean>(
     () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: light)').matches,
@@ -524,6 +545,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   useEffect(() => { document.documentElement.lang = language === 'id' ? 'id' : 'en'; }, [language]);
 
   const value = useMemo<PreferencesValue>(() => ({
+    textSize,
+    setTextSize: (size) => {
+      setTextSizeState(size);
+      try { localStorage.setItem(TEXT_SIZE_KEY, size); } catch { /* ignore */ }
+    },
     language,
     setLanguage: (lang) => {
       setLanguageState(lang);
@@ -539,7 +565,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     formatSize: (bytes) => formatSize(bytes, language),
     formatDate: (date) => formatDate(date, language),
     formatDateShort: (date) => formatDateShort(date, language),
-  }), [language, themePreference, resolvedTheme]);
+  }), [language, themePreference, resolvedTheme, textSize]);
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
 }
@@ -603,6 +629,21 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
           <Icon className="w-4 h-4" /> {t(label)}
         </button>
       ))}
+    </div>
+  );
+}
+
+
+export function TextSizeToggle() {
+  const { textSize, setTextSize, t } = usePreferences();
+  return (
+    <div className="flex items-center gap-1 rounded-xl border border-border-subtle/60 bg-surface-2 p-1" role="group" aria-label={t('textSize')}>
+      <button type="button" className={segmentedButton(textSize === 'normal')} onClick={() => setTextSize('normal')} aria-pressed={textSize === 'normal'}>
+        {t('textNormal')}
+      </button>
+      <button type="button" className={segmentedButton(textSize === 'large')} onClick={() => setTextSize('large')} aria-pressed={textSize === 'large'}>
+        <span className="text-base">{t('textLarge')}</span>
+      </button>
     </div>
   );
 }

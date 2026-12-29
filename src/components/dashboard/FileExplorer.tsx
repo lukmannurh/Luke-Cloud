@@ -78,8 +78,8 @@ export function FileExplorer({
   const [pickerModalNode, setPickerModalNode] = useState<{ node: VFSNode, type: 'copy' | 'move' } | null>(null);
   // Incremental rendering: a folder with thousands of files used to
   // mount every card (and a Radix menu) at once. Render in pages of
-  // 120; the button below reveals the next page.
-  const PAGE_SIZE = 120;
+  // 60 (lighter on low-spec phones); the button reveals the next page.
+  const PAGE_SIZE = 60;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [pageKey, setPageKey] = useState('');
   const currentPageKey = `${nodes.length}:${nodes[0]?.id || ''}:${isGridView}`;
@@ -335,7 +335,7 @@ export function FileExplorer({
                   </div>
                   {renderContextMenu(folder)}
                 </div>
-                <div className="font-medium text-zinc-200 text-sm line-clamp-2 mt-auto break-all min-w-0" title={folder.name}>
+                <div className="font-medium text-zinc-200 text-sm line-clamp-3 mt-auto break-all min-w-0" title={folder.name}>
                   {folder.name}
                 </div>
               </Card>
@@ -363,9 +363,9 @@ export function FileExplorer({
                       {renderContextMenu(file)}
                     </div>
                   </div>
-                  <div className="font-medium text-zinc-200 text-sm line-clamp-2 mb-1 flex items-start gap-1.5 min-w-0" title={file.name}>
+                  <div className="font-medium text-zinc-200 text-sm line-clamp-3 mb-1 flex items-start gap-1.5 min-w-0" title={file.name}>
                     {encryptionOf(file) && <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-label={t('encrypted')} />}
-                    <span className="line-clamp-2 break-all min-w-0">{file.name}</span>
+                    <span className="line-clamp-3 break-all min-w-0">{file.name}</span>
                   </div>
                   <div className="text-xs text-zinc-400 mt-auto font-medium">
                     {formatSize(effectiveSize(file))}

@@ -211,6 +211,7 @@ export class UploadService {
               Authorization: `Bearer ${token}`,
               'X-File-Name': encodeURIComponent(file.name),
               'X-Part-Index': String(i),
+              'X-Total-Parts': String(totalParts),
               'X-File-Type': file.type || '',
               'X-File-Size': String(encryption ? cipherSizeFor(file.size) : file.size),
               ...(resume.nodeId ? { 'X-Node-Id': resume.nodeId } : {}),

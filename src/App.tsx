@@ -31,6 +31,8 @@ const TrashView = lazy(() => import('./components/trash/TrashView').then(m => ({
 const AnonymousShareView = lazy(() => import('./components/share/AnonymousShareView').then(m => ({ default: m.AnonymousShareView })));
 const AdminView = lazy(() => import('./components/admin/AdminView').then(m => ({ default: m.AdminView })));
 const ActivationScreen = lazy(() => import('./components/auth/ActivationScreen').then(m => ({ default: m.ActivationScreen })));
+const WelcomeScreen = lazy(() => import('./components/auth/WelcomeScreen').then(m => ({ default: m.WelcomeScreen })));
+import { welcomeAlreadyDone } from './components/auth/WelcomeScreen';
 
 /** Instant skeleton while a lazy tab chunk loads (was blank). */
 function ViewSkeleton() {
@@ -304,6 +306,7 @@ export default function App() {
   
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [accountStatus, setAccountStatus] = useState<'active' | 'pending' | null>(null);
+  const [welcomeDone, setWelcomeDone] = useState<boolean>(() => welcomeAlreadyDone());
   const hasUpsertedRef = useRef(false);
 
   useEffect(() => {
@@ -1069,6 +1072,14 @@ export default function App() {
 
   if (!isUserAuthenticated) {
     return <BetterAuthForm />;
+  }
+
+  if (!welcomeDone) {
+    return (
+      <Suspense fallback={null}>
+        <WelcomeScreen onDone={() => setWelcomeDone(true)} />
+      </Suspense>
+    );
   }
   
   return (

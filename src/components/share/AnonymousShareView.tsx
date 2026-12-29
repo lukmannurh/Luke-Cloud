@@ -75,10 +75,13 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
   useEffect(() => { load(); }, [load]);
 
   const toolbar = (
-    <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
-      <LanguageToggle compact />
-      <ThemeToggle compact />
-    </div>
+    <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-3 px-4 sm:px-6 pt-4">
+      <span className="text-base font-bold text-zinc-100 tracking-tight truncate">Luke Cloud</span>
+      <div className="flex items-center gap-2 shrink-0">
+        <LanguageToggle compact />
+        <ThemeToggle compact />
+      </div>
+    </header>
   );
 
   const doDownload = async (target: VFSNode, pass?: string) => {
@@ -110,17 +113,20 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
 
   if (loading && !node) {
     return (
-      <div className="min-h-dvh bg-base flex items-center justify-center p-4">
+      <div className="min-h-dvh bg-base flex flex-col">
         {toolbar}
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500" aria-label={t('loadingFiles')} />
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500" aria-label={t('loadingFiles')} />
+        </div>
       </div>
     );
   }
 
   if (error || !node) {
     return (
-      <div className="min-h-dvh bg-base flex items-center justify-center p-4">
+      <div className="min-h-dvh bg-base flex flex-col">
         {toolbar}
+        <div className="flex-1 flex items-center justify-center p-4">
         <Card className="max-w-md w-full p-6 text-center border border-rose-500/20 bg-surface-2 rounded-2xl">
           <p className="text-rose-400 font-medium mb-2">{t('sharedUnavailable')}</p>
           <p className="text-zinc-400 text-sm break-all">{error || t('sharedNotFound')}</p>
@@ -129,16 +135,17 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
             {t('retry')}
           </button>
         </Card>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-base p-4 sm:p-8">
+    <div className="min-h-dvh bg-base flex flex-col">
       {toolbar}
-      <div className="max-w-5xl mx-auto pt-10">
+      <main className="flex-1 w-full max-w-5xl mx-auto flex flex-col justify-center px-4 sm:px-6 py-6">
         {node.type === 'folder' ? (
-          <Card className="w-full border border-border-subtle/40 bg-surface-2 shadow-2xl overflow-hidden flex flex-col p-6 min-h-[500px] rounded-2xl">
+          <Card className="w-full border border-border-subtle/40 bg-surface-2 shadow-2xl overflow-hidden flex flex-col p-4 sm:p-6 rounded-2xl">
             <div className="flex items-center gap-4 mb-6 pb-4 border-b border-border-subtle/40">
               {rootId && node.id !== rootId && (
                 <button type="button" aria-label={t('back')} onClick={() => load()}
@@ -150,11 +157,11 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
                 <FolderIcon className="w-6 h-6 text-indigo-400" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-2xl font-bold text-zinc-100 tracking-tight truncate">{node.name}</h1>
+                <h1 className="text-xl sm:text-2xl font-bold text-zinc-100 tracking-tight break-all" title={node.name}>{node.name}</h1>
                 <p className="text-zinc-400 text-sm">{t('publicFolder')} · {t('itemsCount', { count: children.length })}</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 overflow-y-auto max-h-[60dvh]">
               {children.map((child) => (
                 <button
                   key={child.id} type="button"
@@ -182,7 +189,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
             <p className="text-xs text-zinc-400 text-center mt-6">{t('sharedVia')}</p>
           </Card>
         ) : (
-          <Card className="w-full max-w-2xl mx-auto border border-border-subtle/40 bg-surface-2 shadow-2xl p-6 rounded-2xl">
+          <Card className="w-full max-w-xl mx-auto border border-border-subtle/40 bg-surface-2 shadow-2xl p-5 sm:p-6 rounded-2xl">
             <div className="flex flex-col items-center text-center">
               <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 flex items-center justify-center mb-4">
                 {node.encryption
@@ -209,7 +216,7 @@ export function AnonymousShareView({ shareToken }: { shareToken: string }) {
             </div>
           </Card>
         )}
-      </div>
+      </main>
 
       {previewNode && (
         <Suspense fallback={null}>

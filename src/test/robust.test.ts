@@ -82,3 +82,17 @@ describe('timeouts', () => {
     await expect(withTimeout(Promise.resolve(7), 1000)).resolves.toBe(7);
   });
 });
+
+import { chunkDocumentName } from '../../api/storage/upload';
+describe('telegram chunk naming', () => {
+  it('single chunk keeps the real name', () => {
+    expect(chunkDocumentName('FOTO.jpg', 0, 1)).toBe('FOTO.jpg');
+    expect(chunkDocumentName('BNSP Data Analyst.pdf', 0, 1)).toBe('BNSP Data Analyst.pdf');
+  });
+  it('multi chunk keeps the real extension readable', () => {
+    expect(chunkDocumentName('video.mp4', 0, 3)).toBe('video.part0.mp4');
+    expect(chunkDocumentName('video.mp4', 2, 3)).toBe('video.part2.mp4');
+    expect(chunkDocumentName('arsip', 1, 2)).toBe('arsip.part1');
+    expect(chunkDocumentName('.hidden', 0, 2)).toBe('.hidden.part0');
+  });
+});

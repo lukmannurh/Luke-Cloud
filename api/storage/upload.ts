@@ -17,6 +17,16 @@ import {
 export const config = { api: { bodyParser: false }, maxDuration: 60 };
 
 const MAX_CHUNK = 4 * 1024 * 1024;
+
+/** Telegram document name for one chunk (see header note). */
+export function chunkDocumentName(filename: string, partIndex: number, totalParts: number): string {
+  if (totalParts <= 1) return filename;
+  const dot = filename.lastIndexOf('.');
+  if (dot > 0 && dot < filename.length - 1) {
+    return `${filename.slice(0, dot)}.part${partIndex}${filename.slice(dot)}`;
+  }
+  return `${filename}.part${partIndex}`;
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function handler(req: any, res: any) {
@@ -71,7 +81,12 @@ export default async function handler(req: any, res: any) {
   const bots = poolOrder(seed);
   if (!bots.length) return json(res, 500, { error: 'Storage not configured' });
   const channelId = channelForFile(filename, req.headers['x-file-type'] as string);
-  const partName = `${filename}.part${partIndex}`;
+  const totalParts = Math.min(601, Math.max(1,
+    Number(req.headers['x-total-parts'] || 0) || Math.ceil(fileSize / MAX_CHUNK)));
+  const partName = chunkDocumentName(filename, partIndex, totalParts);
+  const caption = (totalParts <= 1
+    ? `Luke Cloud · ${filename}`
+    : `Luke Cloud · bagian ${partIndex + 1} dari ${totalParts} · ${filename}`).slice(0, 1000);
 
   let lastError = '';
   for (const { token, index: botIndex } of bots) {
@@ -80,7 +95,7 @@ export default async function handler(req: any, res: any) {
       const form = new FormData();
       form.append('chat_id', channelId);
       form.append('document', new Blob([new Uint8Array(body)]), partName);
-      form.append('caption', `Luke Cloud chunk ${partIndex} of ${filename}`.slice(0, 1000));
+      form.append('caption', caption);
       const tg = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
         method: 'POST',
         body: form,

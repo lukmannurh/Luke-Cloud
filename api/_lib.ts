@@ -19,7 +19,7 @@ export function applyCors(req: any, res: any): boolean {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-File-Type, X-Node-Id, X-File-Size, Range');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Part-Index, X-Total-Parts, X-File-Type, X-Node-Id, X-File-Size, Range');
   res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt, Content-Range, X-Total-Size, Accept-Ranges, Content-Length, Retry-After');
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;

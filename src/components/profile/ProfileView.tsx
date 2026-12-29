@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette } from 'lucide-react';
 import { supabase } from '../../lib/services/supabaseClient';
 import type { VFSNode } from '../../types';
-import { usePreferences, LanguageToggle, ThemeToggle } from '../../lib/preferences';
+import { usePreferences, LanguageToggle, ThemeToggle, TextSizeToggle } from '../../lib/preferences';
 import { cleanDisplayName, passwordProblem, fetchWithTimeout, PASSWORD_MAX } from '../../lib/robust';
 
 interface ProfileViewProps {
@@ -209,6 +209,10 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
             <Palette className="w-4 h-4 text-indigo-400" /> {t('theme')}
           </span>
           <ThemeToggle />
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium text-zinc-300">{t('textSize')}</span>
+          <TextSizeToggle />
         </div>
       </section>
 

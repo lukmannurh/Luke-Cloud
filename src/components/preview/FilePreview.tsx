@@ -86,6 +86,12 @@ export function FilePreview({
     return () => window.removeEventListener('keydown', onKey);
   }, [handleClose, prev, next, onNavigate]);
 
+  // Release the decrypted blob URL when the preview closes so a
+  // large preview does not stay in memory.
+  useEffect(() => () => {
+    setBlobUrl((url) => { if (url) URL.revokeObjectURL(url); return null; });
+  }, []);
+
   useEffect(() => {
     setZoom(1); setError(''); setText(null); setStreamUrl(null);
     setBlob(null); setUnlocked(!encryptionOf(node)); setPassphrase('');
@@ -187,7 +193,7 @@ export function FilePreview({
       <h4 className="text-lg font-semibold text-zinc-100 mb-2">{t('previewUnavailable')}</h4>
       <p className="text-sm text-zinc-400 mb-5 leading-relaxed">{message}</p>
       <div className="mb-5 w-full max-w-sm">{infoPanel}</div>
-      <button type="button" onClick={handleDownload}
+      <button type="button" aria-label={t('download')} title={t('download')} onClick={handleDownload}
         className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-xl font-semibold flex items-center gap-2 min-h-[44px]">
         <Download className="w-4 h-4" /> {t('downloadFile')}
       </button>
@@ -279,7 +285,7 @@ export function FilePreview({
             className="mt-5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-semibold min-h-[44px] w-full">
             {unlocking ? t('unlocking') : t('unlock')}
           </button>
-          <button type="button" onClick={handleDownload}
+          <button type="button" aria-label={t('download')} title={t('download')} onClick={handleDownload}
             className="mt-3 text-sm text-zinc-300 underline min-h-[44px] px-4">
             {t('downloadFile')}
           </button>
@@ -299,7 +305,7 @@ export function FilePreview({
           <AlertTriangle className="w-12 h-12 text-rose-400 mb-4" />
           <h4 className="text-lg font-semibold text-zinc-100 mb-2">{t('previewFailed')}</h4>
           <p className="text-sm text-zinc-400 mb-5">{error}</p>
-          <button type="button" onClick={handleDownload}
+          <button type="button" aria-label={t('download')} title={t('download')} onClick={handleDownload}
             className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-xl font-semibold flex items-center gap-2 min-h-[44px]">
             <Download className="w-4 h-4" /> {t('downloadFile')}
           </button>
@@ -405,7 +411,7 @@ export function FilePreview({
             className="grid size-11 place-items-center rounded-lg text-zinc-200 hover:bg-surface-3/40">
             <Info className="w-5 h-5" />
           </button>
-          <button type="button" onClick={handleDownload}
+          <button type="button" aria-label={t('download')} title={t('download')} onClick={handleDownload}
             className="bg-indigo-600 hover:bg-indigo-500 text-white px-3 sm:px-4 min-h-[44px] rounded-lg font-medium flex items-center gap-2">
             <Download className="w-4 h-4" />
             <span className="hidden sm:inline">{t('download')}</span>
