@@ -11,6 +11,7 @@ import {
   BLOB_PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_BYTES, extOf,
 } from '../../lib/preview';
 import { encryptionOf, effectiveSize } from '../../lib/crypto';
+import { useFocusTrap, isTypingTarget } from '../../lib/focus-trap';
 
 const PdfPreview = lazy(() => import('./PdfPreview').then((m) => ({ default: m.PdfPreview })));
 
@@ -50,6 +51,7 @@ export function FilePreview({
   const [unlocked, setUnlocked] = useState(!enc);
   const [unlocking, setUnlocking] = useState(false);
   const closeRef = useRef(onClose);
+  const trapRef = useFocusTrap<HTMLDivElement>();
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   const pushedRef = useRef(false);
 
@@ -79,6 +81,8 @@ export function FilePreview({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') handleClose();
+      // Arrows move the caret while typing (passphrase field).
+      if (isTypingTarget(e)) return;
       if (e.key === 'ArrowLeft' && prev && onNavigate) onNavigate(prev);
       if (e.key === 'ArrowRight' && next && onNavigate) onNavigate(next);
     };
@@ -382,7 +386,7 @@ export function FilePreview({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4"
+    <div ref={trapRef} className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4"
       role="dialog" aria-modal="true" aria-label={`${t('preview')}: ${node.name}`}>
       <div className="bg-surface-2 w-full max-w-5xl shadow-2xl flex flex-col max-h-dvh sm:max-h-[92dvh] sm:rounded-2xl border border-border-subtle/40">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border-subtle/40 shrink-0">

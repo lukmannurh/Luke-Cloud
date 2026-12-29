@@ -120,3 +120,43 @@ export function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Prom
     ),
   ]);
 }
+
+/**
+ * First free "name (1).ext" / "Folder (1)" among sibling names.
+ * Folders keep their whole name (a dot in "Foto 2026.12" is not an
+ * extension); files split at the last dot.
+ */
+export function uniqueCopyName(name: string, taken: Set<string>, isFolder: boolean): string {
+  if (!taken.has(name)) return name;
+  let base = name;
+  let extension = '';
+  if (!isFolder) {
+    const lastDot = name.lastIndexOf('.');
+    if (lastDot > 0) {
+      extension = name.substring(lastDot);
+      base = name.substring(0, lastDot);
+    }
+  }
+  for (let counter = 1; ; counter++) {
+    const candidate = `${base} (${counter})${extension}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+const TECHNICAL_ERROR_RE =
+  /duplicate|violates|constraint|jwt|permission denied|row-level|rls|postgres|supabase|syntax error|typeerror|cannot read|undefined|null|stack|foreign key|not-null|invalid input|pgrst|42501|23505|failed to fetch|networkerror|http \d{3}|status code/i;
+
+/**
+ * User-facing error text: already-friendly service messages pass
+ * through, raw provider/DB text becomes the caller's fallback.
+ * Returns a translation KEY for network/technical errors so the
+ * caller renders it in the active language.
+ */
+export function friendlyError(
+  err: unknown, fallback: string,
+): { key: 'networkError' } | { text: string } {
+  if (isNetworkError(err)) return { key: 'networkError' };
+  const message = String((err as any)?.message ?? (typeof err === 'string' ? err : '')).trim();
+  if (!message || TECHNICAL_ERROR_RE.test(message)) return { text: fallback };
+  return { text: message };
+}

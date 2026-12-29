@@ -14,8 +14,14 @@ import { openDecryption, encryptionOf, type DecryptionSession } from '../crypto'
 import { fetchWithTimeout, isNetworkError } from '../robust';
 
 export const SEGMENT_BYTES = 4 * 1024 * 1024;
-/** Segments fetched in parallel; writes stay in file order. */
-export const DOWNLOAD_CONCURRENCY = 3;
+/**
+ * Segments fetched in parallel; writes stay in file order. 4 keeps
+ * the prefetch window at ~16 MB (4 x 4 MB segments) — still safe on
+ * low-RAM phones — while filling the pipe better than 3 on a fast
+ * connection. Segment retries keep their backoff; 429/5xx retry,
+ * other 4xx fail fast (see fetchSegment).
+ */
+export const DOWNLOAD_CONCURRENCY = 4;
 export const PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface TelegramChunkInfo {
@@ -77,20 +83,31 @@ export class DownloadService {
     nodeId: string,
     offset: number,
     length: number,
-    headers?: Record<string, string>,
+    _headers?: Record<string, string>,
     shareToken?: string,
   ): Promise<{ buffer: ArrayBuffer; totalSize: number }> {
     // Retry transient failures (dropped connection, 429, 5xx) with
     // backoff and a hard deadline per attempt, so one-bar signal
     // recovers instead of failing or hanging the whole download.
     let lastError: Error | null = null;
+    // Fresh Authorization per segment (getSession is a local read):
+    // a long download must not die when the JWT captured at the
+    // start expires. The caller's headers are only a fallback.
+    let currentHeaders: Record<string, string> | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const res = await fetchWithTimeout('/api/storage/download', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(headers || (await this.authHeaders())) },
+          headers: { 'Content-Type': 'application/json', ...(currentHeaders || (await this.authHeaders())) },
           body: JSON.stringify({ nodeId, offset, length, shareToken }),
         }, 120_000);
+        if (res.status === 401 && attempt < 3) {
+          // JWT expired mid-download: refresh once per attempt and
+          // retry this segment with a fresh Authorization header.
+          await supabase.auth.refreshSession().catch(() => {});
+          currentHeaders = await this.authHeaders();
+          continue;
+        }
         if (res.ok) {
           return {
             buffer: await res.arrayBuffer(),
@@ -198,7 +215,7 @@ export class DownloadService {
     const streamSegments = async (write: (chunk: Uint8Array) => Promise<void>) => {
       if (knownTotal > SEGMENT_BYTES) {
         // Prefetch window: up to DOWNLOAD_CONCURRENCY segments in
-        // flight, written strictly in order (memory ~12 MB).
+        // flight, written strictly in order (memory ~16 MB).
         const offsets: number[] = [];
         for (let o = 0; o < knownTotal; o += SEGMENT_BYTES) offsets.push(o);
         const pending = new Map<number, Promise<ArrayBuffer>>();
@@ -271,11 +288,19 @@ export class DownloadService {
 
   /** Short-lived signed URL for Range streaming preview. */
   public async previewStreamUrl(nodeId: string, shareToken?: string): Promise<string> {
-    const res = await fetchWithTimeout('/api/storage/preview-token', {
+    let res = await fetchWithTimeout('/api/storage/preview-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(await this.authHeaders()) },
       body: JSON.stringify({ nodeId, shareToken }),
     }, 30_000);
+    if (res.status === 401) {
+      await supabase.auth.refreshSession().catch(() => {});
+      res = await fetchWithTimeout('/api/storage/preview-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(await this.authHeaders()) },
+        body: JSON.stringify({ nodeId, shareToken }),
+      }, 30_000);
+    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({} as any));
       throw new Error((err as any).error || tOutside('previewFailed'));
@@ -319,6 +344,7 @@ export class DownloadService {
     if (!meta) throw new Error('Not encrypted');
     const session: DecryptionSession = await openDecryption(passphrase, meta);
     const headers = await this.authHeaders();
+    let writtenBytes = 0;
     const writePlain = async (write: (chunk: Uint8Array) => Promise<void>) => {
       const pending = new Map<number, Promise<ArrayBuffer>>();
       const launch = (i: number) => {
@@ -332,6 +358,7 @@ export class DownloadService {
         const plain = await pending.get(i)!;
         pending.delete(i);
         await write(new Uint8Array(plain));
+        writtenBytes += plain.byteLength;
         onProgress?.((i + 1) / Math.max(1, session.chunkCount));
       }
     };
@@ -351,6 +378,9 @@ export class DownloadService {
         }
       } catch (err: any) {
         if (err?.message === 'WRONG_PASSPHRASE' || err?.message === 'DECRYPT_FAILED') throw err;
+        // Bytes already reached the device: a whole-file Blob
+        // restart would save a second, duplicate download.
+        if (writtenBytes > 0) throw err;
         console.warn('[Download] StreamSaver unavailable, using Blob:', err?.message);
       }
     }

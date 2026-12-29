@@ -10,7 +10,7 @@ Live: https://luke-cloud.vercel.app
 ## Features
 
 - Upload, download, rename, move, copy, and delete files and folders
-- Up to **1.8 GB per file**, uploaded in 3.5 MB chunks (3 chunks in
+- Up to **1.8 GB per file**, uploaded in 3.5 MB chunks (4 chunks in
   parallel) with progress, automatic per-chunk retry, and resume:
   re-selecting the same file after a failure or reload continues
   from the chunks already stored instead of starting over.
@@ -20,9 +20,12 @@ Live: https://luke-cloud.vercel.app
 - Large downloads stream to disk where the browser supports it
   to the browser's default download folder, fetched in
   parallel 4 MB segments and written in order
+- File-type filter (images, video, audio, documents, archives)
+  and image thumbnails in the grid
 - Drive-style preview for images, video, audio, PDF, and text
   files, with zoom, seeking, and page navigation where relevant
 - Trash with 30-day restore
+- Delete your account from Profile, including files and shares
 - Pooled uploads: chunks are spread across workers
   (least-loaded first); a rate-limited worker is rested and its
   chunk moves to another worker

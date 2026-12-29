@@ -6,6 +6,10 @@
  *     after every chunk is deleted; failures stay for the next run.
  *  3. Remove pending Google accounts that never activated (7 days)
  *     and revoke expired share links.
+ *  4. Send a metadata backup (nodes + chunk registry, no secrets)
+ *     as a JSON document to the admin Telegram channel. This rides
+ *     the existing daily cron — no extra Vercel cron is added — and
+ *     a backup failure never fails the keepalive/purge work.
  * An empty/unset secret never authenticates.
  */
 import { timingSafeEqual } from 'crypto';
@@ -13,6 +17,7 @@ import {
   botTokens, supabaseAnon, hookProof, ADMIN_CHANNEL, type RegistryChunk,
 } from '../_lib.js';
 import { authorizedChunks, deleteNodeChunks, type NodeRow } from '../_storage.js';
+import { chooseBackupPayload } from '../_backup.js';
 
 export const config = { maxDuration: 60 };
 
@@ -74,6 +79,54 @@ async function purgeExpiredTrash(): Promise<{ purged: number; failed: number }> 
   return { purged, failed };
 }
 
+async function sendMetadataBackup(): Promise<{
+  sent: boolean; nodes?: number; chunks?: number; bytes?: number; error?: string;
+}> {
+  try {
+    const proof = hookProof();
+    if (!proof) return { sent: false, error: 'hook proof not configured' };
+    const { data, error } = await supabaseAnon().rpc('metadata_backup', {
+      p_proof: proof,
+    });
+    if (error || !data) {
+      // e.g. migration not applied yet: report, never break the cron.
+      return { sent: false, error: error?.message || 'metadata_backup returned nothing' };
+    }
+    const nodes = Array.isArray(data.nodes) ? data.nodes.length : 0;
+    const chunks = Array.isArray(data.storage_chunks) ? data.storage_chunks.length : 0;
+    const payload = chooseBackupPayload(data);
+    const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || ADMIN_CHANNEL;
+    const caption =
+      `🗄️ [LukeCloud] Metadata backup ${new Date().toISOString().slice(0, 10)}\n` +
+      `${nodes} nodes · ${chunks} chunks · ${(payload.jsonBytes / 1024).toFixed(1)} KB JSON` +
+      (payload.gzipped ? ' (gzipped)' : '');
+    let lastError = 'no bot token';
+    for (const token of botTokens()) {
+      try {
+        const form = new FormData();
+        form.append('chat_id', chatId);
+        form.append('caption', caption);
+        form.append('document', new Blob([payload.body as any], {
+          type: payload.gzipped ? 'application/gzip' : 'application/json',
+        }), payload.filename);
+        const tg = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+          method: 'POST', body: form, signal: AbortSignal.timeout(30_000),
+        });
+        const result: any = await tg.json().catch(() => null);
+        if (tg.ok && result?.ok) {
+          return { sent: true, nodes, chunks, bytes: payload.body.length };
+        }
+        lastError = result?.description || `HTTP ${tg.status}`;
+      } catch (e: any) {
+        lastError = e?.message || 'network error';
+      }
+    }
+    return { sent: false, nodes, chunks, error: lastError };
+  } catch (e: any) {
+    return { sent: false, error: e?.message || 'backup failed' };
+  }
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
     res.statusCode = 405;
@@ -106,10 +159,13 @@ export default async function handler(req: any, res: any) {
     else console.error('[cron] cleanup_expired failed:', error.message);
   }
 
+  const backup = await sendMetadataBackup();
+  if (!backup.sent) console.error('[cron] metadata backup failed:', backup.error);
+
   const duration = Date.now() - startTime;
   const wibTime = new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' });
   const text = success
-    ? `🟢 [LukeCloud] Daily cron OK\n📅 ${wibTime} WIB · ${duration}ms\n🗑️ Trash purged: ${trash.purged} (failed ${trash.failed})\n👤 Pending removed: ${cleanup?.pending_removed ?? 0} · Shares expired: ${cleanup?.shares_expired ?? 0}`
+    ? `🟢 [LukeCloud] Daily cron OK\n📅 ${wibTime} WIB · ${duration}ms\n🗑️ Trash purged: ${trash.purged} (failed ${trash.failed})\n👤 Pending removed: ${cleanup?.pending_removed ?? 0} · Shares expired: ${cleanup?.shares_expired ?? 0}\n🗄️ Metadata backup: ${backup.sent ? `sent (${backup.nodes} nodes, ${backup.chunks} chunks)` : `FAILED (${backup.error || 'unknown'})`}`
     : `🔴 [LukeCloud] Daily cron FAILED\n📅 ${wibTime} WIB\n🚨 Check Supabase DB status`;
 
   let telegramSent = false;
@@ -119,6 +175,7 @@ export default async function handler(req: any, res: any) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: ADMIN_CHANNEL, text }),
+        signal: AbortSignal.timeout(15_000),
       });
       const data: any = await tg.json().catch(() => null);
       if (tg.ok && data?.ok) { telegramSent = true; break; }
@@ -127,5 +184,5 @@ export default async function handler(req: any, res: any) {
 
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/json');
-  return res.end(JSON.stringify({ success, duration, telegramSent, trash, cleanup }));
+  return res.end(JSON.stringify({ success, duration, telegramSent, trash, cleanup, backup }));
 }

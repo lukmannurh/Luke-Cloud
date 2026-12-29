@@ -99,6 +99,7 @@ export default async function handler(req: any, res: any) {
       const tg = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
         method: 'POST',
         body: form,
+        signal: AbortSignal.timeout(120_000),
       });
       const data: any = await tg.json().catch(() => null);
       if (tg.ok && data?.ok && data.result?.document?.file_id) {

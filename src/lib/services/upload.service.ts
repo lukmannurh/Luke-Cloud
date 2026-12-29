@@ -5,10 +5,13 @@
  * (527 chunks). A 0-byte file uploads no chunks and is stored as
  * an empty node.
  *
- * Throughput: up to 3 chunk requests run in parallel across ALL
- * files being uploaded (a shared semaphore), so one large file
- * uses the bot pool while several files together never exceed
- * 3 concurrent chunk uploads. Each chunk retries with backoff.
+ * Throughput: up to UPLOAD_CONCURRENCY chunk requests run in
+ * parallel across ALL files being uploaded (a shared semaphore),
+ * so one large file uses the bot pool while several files together
+ * never exceed that many concurrent chunk uploads. 4 matches the
+ * server bot pool's per-bot in-flight cap spread over 6 bots and
+ * stays gentle on a phone uplink; each chunk still retries with
+ * backoff and honours the server's Retry-After on 429.
  *
  * Resume: completed chunk references are kept in localStorage,
  * keyed by file fingerprint (name + size + lastModified +
@@ -29,7 +32,8 @@ import { isNetworkError } from '../robust';
 
 export const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024);
 export const CHUNK_BYTES = Math.floor(3.5 * 1024 * 1024);
-export const UPLOAD_CONCURRENCY = 3;
+/** Parallel chunk uploads across all files (shared semaphore). */
+export const UPLOAD_CONCURRENCY = 4;
 
 const RESUME_PREFIX = 'luke-cloud-upload-resume:';
 const RESUME_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -133,7 +137,13 @@ export class UploadService {
     }
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) throw new Error(tOutside('loginRequiredUpload'));
-    const token = session.access_token;
+    // A 1.8 GB upload outlives one JWT (~1 h): the token is re-read
+    // per chunk attempt, and a 401 refreshes the session once and
+    // retries instead of failing the whole upload.
+    const freshToken = async (): Promise<string> => {
+      const { data } = await supabase.auth.getSession();
+      return data.session?.access_token || session.access_token;
+    };
 
     const plainChunk = passphrase ? ENC_CHUNK_PLAIN : CHUNK_BYTES;
     const totalParts = Math.ceil(file.size / plainChunk);
@@ -208,7 +218,7 @@ export class UploadService {
             // signal must fail and retry, never hang forever.
             const plainSize = plainSlice.size;
             const res = await postChunk({
-              Authorization: `Bearer ${token}`,
+              Authorization: `Bearer ${await freshToken()}`,
               'X-File-Name': encodeURIComponent(file.name),
               'X-Part-Index': String(i),
               'X-Total-Parts': String(totalParts),
@@ -234,7 +244,10 @@ export class UploadService {
             }
             lastError = data?.error || `HTTP ${res.status}`;
             data = null;
-            if (res.status === 429) {
+            if (res.status === 401) {
+              await supabase.auth.refreshSession().catch(() => {});
+              retryAfterMs = 500;
+            } else if (res.status === 429) {
               retryAfterMs = Math.min(30, Math.max(1,
                 Number(res.retryAfter || 2))) * 1000;
             } else if (res.status < 500) {

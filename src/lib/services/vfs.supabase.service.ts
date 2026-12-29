@@ -9,7 +9,7 @@ import type { VFSNode } from '../../types';
 import { supabase } from './supabaseClient';
 import { parseParts } from './download.service';
 import { tOutside } from '../preferences';
-import { cleanNodeName, fetchWithTimeout } from '../robust';
+import { cleanNodeName, fetchWithTimeout, uniqueCopyName } from '../robust';
 
 export const TRASH_RETENTION_DAYS = 30;
 
@@ -257,13 +257,6 @@ class VFSService {
 
     fileNode.name = cleanNodeName(fileNode.name) || 'Untitled';
     // Rename duplicates as "name (1).ext", "name (2).ext", ...
-    let base = fileNode.name;
-    let extension = '';
-    const lastDot = fileNode.name.lastIndexOf('.');
-    if (lastDot > 0) {
-      extension = fileNode.name.substring(lastDot);
-      base = fileNode.name.substring(0, lastDot);
-    }
     // One query for sibling names (was one query per candidate name).
     let siblingQuery = supabase
       .from('vfs_nodes').select('name')
@@ -274,11 +267,7 @@ class VFSService {
       : siblingQuery.eq('parent_id', pid);
     const { data: siblings } = await siblingQuery;
     const taken = new Set((siblings || []).map((r: any) => r.name));
-    let checkName = fileNode.name;
-    for (let counter = 1; taken.has(checkName); counter++) {
-      checkName = `${base} (${counter})${extension}`;
-    }
-    fileNode.name = checkName;
+    fileNode.name = uniqueCopyName(fileNode.name, taken, false);
     const path = parent.path === '/' ? `/${fileNode.name}` : `${parent.path}/${fileNode.name}`;
 
     const chunks = fileNode.rawRef?.chunks || [];
@@ -421,9 +410,6 @@ class VFSService {
     const trashed = await this.fetchNodes(userId, true);
     const subtree = this.collectSubtree(trashed, nodeId);
     if (!subtree.length) throw new Error(tOutside('nodeNotFound'));
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error(tOutside('unauthorizedVfs'));
-
     const fileNodes = subtree.filter((n) => n.type === 'file');
     let cursor = 0;
     let deleteFailure: Error | null = null;
@@ -431,12 +417,21 @@ class VFSService {
       while (!deleteFailure && cursor < fileNodes.length) {
         const node = fileNodes[cursor];
         cursor += 1;
-        const res = await fetchWithTimeout('/api/storage/delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({ nodeId: node.id }),
-        }, 60_000);
-        if (!res.ok) {
+        // Fresh token per file (a big Trash can outlive one JWT);
+        // on 401 refresh once and retry this file.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (!session?.access_token) throw new Error(tOutside('unauthorizedVfs'));
+          const res = await fetchWithTimeout('/api/storage/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ nodeId: node.id }),
+          }, 60_000);
+          if (res.ok) break;
+          if (res.status === 401 && attempt === 0) {
+            await supabase.auth.refreshSession().catch(() => {});
+            continue;
+          }
           deleteFailure = new Error(tOutside('permanentDeleteFailed', { status: res.status }));
         }
       }
@@ -518,11 +513,37 @@ class VFSService {
   }
 
   async copyNode(nodeId: string, targetParentId: string): Promise<VFSNode> {
+    if (nodeId === 'root') throw new Error(tOutside('rootProtected'));
     const nodeToCopy = await this.getNode(nodeId);
     if (!nodeToCopy || nodeToCopy.isDeleted) throw new Error(tOutside('nodeNotFound'));
+    const destId = sanitizeParentId(targetParentId);
+    if (destId) {
+      const target = await this.getNode(destId);
+      if (!target || target.type !== 'folder' || target.isDeleted) {
+        throw new Error(tOutside('targetFolderMissing'));
+      }
+      if (nodeToCopy.type === 'folder') {
+        // Copying a folder into itself or its own contents would
+        // recurse forever; reject like moveNode does.
+        let cursor: VFSNode | null = target;
+        while (cursor && cursor.id !== 'root') {
+          if (cursor.id === nodeId) throw new Error(tOutside('moveIntoChild'));
+          cursor = cursor.parentId && cursor.parentId !== 'root'
+            ? ((await this.getNode(cursor.parentId)) ?? null)
+            : null;
+        }
+      }
+    }
     if (nodeToCopy.type === 'folder') {
-      const clonedFolder = await this.createFolder(nodeToCopy.name, targetParentId);
+      // Snapshot children BEFORE creating the clone, so copying to
+      // the same parent never tries to copy the clone into itself.
       const children = await this.getDirectoryContents(nodeToCopy.id);
+      // Same-parent copy gets "A (1)", never a silent merge into A
+      // (createFolder returns the existing folder for a taken name).
+      const siblings = await this.getDirectoryContents(destId);
+      const taken = new Set(siblings.map((n) => n.name));
+      const cloneName = uniqueCopyName(nodeToCopy.name, taken, true);
+      const clonedFolder = await this.createFolder(cloneName, targetParentId);
       for (const child of children) {
         await this.copyNode(child.id, clonedFolder.id);
       }

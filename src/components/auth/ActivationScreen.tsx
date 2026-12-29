@@ -12,12 +12,13 @@ import { fetchWithTimeout, isNetworkError, INVITE_CODE_MAX } from '../../lib/rob
  * invite code, or signing out to switch accounts.
  */
 export function ActivationScreen({
-  email, onActivated,
-}: { email?: string; onActivated: () => void }) {
+  email, onActivated, disabled = false,
+}: { email?: string; onActivated: () => void; disabled?: boolean }) {
   const { t } = usePreferences();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [nowDisabled, setNowDisabled] = useState(disabled);
 
   const activate = async () => {
     if (busy || !code.trim()) return;
@@ -35,6 +36,7 @@ export function ActivationScreen({
       }, 30_000);
       const data = await res.json().catch(() => ({}));
       if (data.status === 'active') { onActivated(); return; }
+      if (data.status === 'disabled') { setNowDisabled(true); return; }
       setError(
         data.status === 'locked' ? t('activationLocked')
         : data.status === 'expired' ? t('activationExpired')
@@ -63,6 +65,13 @@ export function ActivationScreen({
             {email && <p className="text-sm text-zinc-400 break-all">{email}</p>}
           </div>
         </div>
+        {nowDisabled ? (
+          <>
+            <h2 className="text-lg font-semibold text-zinc-100 mb-2">{t('accountDisabledTitle')}</h2>
+            <p className="text-sm text-zinc-300 leading-relaxed mb-5" role="alert">{t('accountDisabledHint')}</p>
+          </>
+        ) : (
+          <>
         <p className="text-sm text-zinc-300 leading-relaxed mb-5">{t('activationHint')}</p>
         <label className="block">
           <span className="text-sm font-medium text-zinc-200">{t('inviteCode')}</span>
@@ -83,6 +92,8 @@ export function ActivationScreen({
           {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <KeyRound className="w-5 h-5" />}
           {busy ? t('activationWorking') : t('activationButton')}
         </button>
+          </>
+        )}
         <button
           type="button"
           onClick={async () => { await supabase.auth.signOut(); window.location.assign('/'); }}

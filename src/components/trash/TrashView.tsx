@@ -8,12 +8,16 @@ import { downloadService } from '../../lib/services/download.service';
 import { effectiveSize } from '../../lib/crypto';
 import { isNetworkError } from '../../lib/robust';
 
-let trashCache: VFSNode[] | null = null;
+// Keyed by user id: a module-level cache must never show the
+// previous account's Trash after sign-out/sign-in on this device.
+let trashCache: { userId: string; items: VFSNode[] } | null = null;
 
-export function TrashView({ onChanged }: { onChanged?: () => void }) {
+export function TrashView({ onChanged, userId }: { onChanged?: () => void; userId?: string }) {
   const { t, formatSize, formatDate } = usePreferences();
-  const [items, setItems] = useState<VFSNode[]>(trashCache || []);
-  const [loading, setLoading] = useState(trashCache === null);
+  const cacheHit = trashCache && userId && trashCache.userId === userId
+    ? trashCache.items : null;
+  const [items, setItems] = useState<VFSNode[]>(cacheHit || []);
+  const [loading, setLoading] = useState(cacheHit === null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [now] = useState(() => Date.now());
@@ -21,8 +25,12 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
   const [previewNode, setPreviewNode] = useState<VFSNode | null>(null);
 
   const load = useCallback(async () => {
-    // Cached items stay on screen; refresh happens behind them.
-    if (trashCache === null) setLoading(true);
+    // Cached items (same user only) stay on screen; refresh behind them.
+    if (!trashCache || trashCache.userId !== userId) {
+      trashCache = null;
+      setItems([]);
+      setLoading(true);
+    }
     try {
       const trashed = await vfsService.loadTrash();
       const ids = new Set(trashed.map((n) => n.id));
@@ -30,14 +38,14 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
       const roots = trashed
         .filter((n) => !n.parentId || n.parentId === 'root' || !ids.has(n.parentId))
         .sort((a, b) => new Date(b.deletedAt || 0).getTime() - new Date(a.deletedAt || 0).getTime());
-      trashCache = roots;
+      if (userId) trashCache = { userId, items: roots };
       setItems(roots);
     } catch (err: any) {
       setMessage({ ok: false, text: isNetworkError(err) ? t('networkError') : t('actionFailed', { error: '' }).replace(': ', '') });
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, userId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -100,7 +108,7 @@ export function TrashView({ onChanged }: { onChanged?: () => void }) {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border-subtle/60 bg-surface-2 p-10 text-center">
-          <Trash2 className="w-10 h-10 text-zinc-500 mx-auto mb-3" />
+          <Trash2 className="w-10 h-10 text-zinc-400 mx-auto mb-3" />
           <p className="text-zinc-300 font-medium">{t('trashEmpty')}</p>
         </div>
       ) : (

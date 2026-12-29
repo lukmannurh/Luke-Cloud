@@ -25,8 +25,8 @@ export function Breadcrumbs({
           )}
           <button
             onClick={() => onNavigate(item.id)}
-            title={item.name} className={`text-sm flex items-center gap-1.5 transition-colors px-2 py-1.5 min-h-[36px] rounded-md max-w-[45vw] ${
-              index === path.length - 1 ? 'text-slate-200 font-semibold' : 'text-slate-400/80 hover:bg-surface-3/40 font-medium'
+            title={item.name} className={`text-sm flex items-center gap-1.5 transition-colors px-2 py-1.5 min-h-[40px] rounded-md max-w-[45vw] ${
+              index === path.length - 1 ? 'text-slate-200 font-semibold' : 'text-slate-300 hover:bg-surface-3/40 font-medium'
             }`}
           >
             {index === 0 && <Home className="w-4 h-4 shrink-0" />}

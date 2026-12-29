@@ -8,7 +8,8 @@
  * are skipped (reported), never acted on. Folders: row only.
  */
 import {
-  applyCors, json, requireActiveUser, isPending, rateLimited, tooMany, supabaseAsCaller, readJson, type RegistryChunk,
+  applyCors, json, requireActiveUser, isPending, rateLimited, tooMany,
+  supabaseAsCaller, supabaseAnon, hookProof, readJson, type RegistryChunk,
 } from '../_lib.js';
 
 export const config = { maxDuration: 60 };
@@ -60,16 +61,19 @@ export default async function handler(req: any, res: any) {
     if ('error' in auth) return json(res, auth.status, { error: auth.error });
     chunkCount = auth.chunks.length;
     // Copies share chunks; never delete a message another node uses.
-    const { data: siblings } = await supabase
-      .from('vfs_nodes').select('id,raw_ref,telegram_channel_id').eq('user_id', user.id).neq('id', nodeId);
-    const stillUsed = new Set<string>();
-    for (const sib of siblings || []) {
-      const sc = Array.isArray((sib as any).raw_ref?.chunks) ? (sib as any).raw_ref.chunks : [];
-      for (const c of sc) {
-        const ch = c.channelId || (sib as any).raw_ref?.channelId || (sib as any).telegram_channel_id;
-        stillUsed.add(`${ch}:${Number(c.messageId || c.message_id || 0)}`);
-      }
+    // Server-side RPC, not a sibling scan: PostgREST caps plain
+    // selects at 1000 rows, which silently missed copies (and then
+    // deleted their chunks) in accounts with >1000 nodes.
+    const proof = hookProof();
+    if (!proof) return json(res, 500, { error: 'Storage not configured' });
+    const { data: usedRows, error: usedError } = await supabaseAnon().rpc(
+      'used_chunk_keys', { p_exclude_node: nodeId, p_user_id: user.id, p_proof: proof });
+    if (usedError) {
+      console.error('[storage/delete] used_chunk_keys failed:', usedError.message);
+      return json(res, 500, { error: 'Lookup failed' });
     }
+    const stillUsed = new Set<string>(
+      (usedRows || []).map((r: any) => String(r.chunk_key)));
     const result = await deleteNodeChunks((fullNode || nodeRow) as NodeRow, auth.chunks, stillUsed);
     deletedMessages = result.deleted;
     failedMessages = result.failed;

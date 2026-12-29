@@ -16,11 +16,15 @@ import type { TransferTask } from './components/dashboard/StorageNodes';
 
 import { usePreferences } from './lib/preferences';
 import type { VFSNode, TelegramRef } from './types';
-import { calculateTotalStorage } from './lib/file-categories';
+import {
+  calculateTotalStorage, filterNodes, fileTypeOf,
+  FILE_TYPE_FILTERS, type FileTypeFilter,
+} from './lib/file-categories';
+import { SYNC_POLL_INTERVAL_MS, shouldSyncPoll, syncDue } from './lib/sync-poll';
 
 import { encryptionOf } from './lib/crypto';
 import { Lock } from 'lucide-react';
-import { cleanNodeName, NODE_NAME_MAX, withTimeout, isNetworkError } from './lib/robust';
+import { cleanNodeName, NODE_NAME_MAX, withTimeout, isNetworkError, friendlyError } from './lib/robust';
 
 // Dashboard views load on demand so the sign-in screen stays small.
 const FileExplorer = lazy(() => import('./components/dashboard/FileExplorer').then(m => ({ default: m.FileExplorer })));
@@ -230,8 +234,8 @@ const Sidebar = ({
               </button>
               <button 
                 onClick={() => setShowLogoutModal(true)}
-                className="p-1.5 rounded-md text-zinc-400 hover:text-red-400 hover:bg-surface-hover transition-colors shrink-0"
-                title={t('signOut')}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md text-zinc-400 hover:text-red-400 hover:bg-surface-hover transition-colors shrink-0 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                title={t('signOut')} aria-label={t('signOut')}
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -305,7 +309,7 @@ export default function App() {
   
   
   const [shareToken, setShareToken] = useState<string | null>(null);
-  const [accountStatus, setAccountStatus] = useState<'active' | 'pending' | null>(null);
+  const [accountStatus, setAccountStatus] = useState<'active' | 'pending' | 'disabled' | null>(null);
   const [welcomeDone, setWelcomeDone] = useState<boolean>(() => welcomeAlreadyDone());
   const hasUpsertedRef = useRef(false);
 
@@ -342,7 +346,8 @@ export default function App() {
           const { data: statusRows, error: statusErr } = await withTimeout(supabase.rpc('get_my_account_status'), 15_000) as any;
           const status = Array.isArray(statusRows) ? statusRows[0]?.status : null;
           if (statusErr || status !== 'active') {
-            setAccountStatus('pending');
+            // Disabled is not pending: no invite form, ever.
+            setAccountStatus(status === 'disabled' ? 'disabled' : 'pending');
             setActiveUser(currentUser);
             setIsUserAuthenticated(true);
             setSessionLoading(false);
@@ -581,6 +586,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<VFSNode[]>([]);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
   const [sortKey, setSortKey] = useState<'Alphabetical' | 'Last Modified' | 'File Size'>('Alphabetical');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
@@ -669,13 +675,24 @@ export default function App() {
   // cached; folder/view navigation filters it locally (no query,
   // no spinner). Mutations and the refresh button pass force=true.
   const registryCacheRef = useRef<{ userId: string; nodes: VFSNode[] } | null>(null);
-  const loadDirectory = async (folderId: string, force = false) => {
+  const loadInFlightRef = useRef(false);
+  const loadQueuedRef = useRef<{ folderId: string; silent: boolean } | null>(null);
+  // silent=true is background sync (poll/focus/online): no spinner
+  // over the grid and no error toast; the next tick retries. Loads
+  // never overlap: a request during a load queues one rerun, so a
+  // mutation refresh is never lost behind a poll that started earlier.
+  const loadDirectory = async (folderId: string, force = false, silent = false) => {
     const cached = registryCacheRef.current;
     if (!force && cached && cached.userId === activeUser?.id) {
       setVfsNodes(cached.nodes.filter(n => n.parentId === folderId));
       return;
     }
-    setLoadingFolder(true);
+    if (loadInFlightRef.current) {
+      loadQueuedRef.current = { folderId, silent };
+      return;
+    }
+    loadInFlightRef.current = true;
+    if (!silent) setLoadingFolder(true);
     try {
       if (activeUser?.id) {
         await ensureUserExistsInDB(activeUser.id, activeUser.email, activeUser.name);
@@ -686,18 +703,24 @@ export default function App() {
       setVfsNodes(globalRegistry.filter(n => n.parentId === folderId));
     } catch (err: any) {
       console.error('[App] Load directory error:', err);
-      // An empty list after a failed load looks like lost files;
-      // say what happened and offer a retry.
-      setToastMessage({
-        title: t('loadFailed'),
-        message: isNetworkError(err) ? t('networkError') : '',
-        type: 'error',
-        actionLabel: t('retry'),
-        onAction: () => loadDirectory(folderId, true),
-      });
-      setTimeout(() => setToastMessage(null), 8000);
+      if (!silent) {
+        // An empty list after a failed load looks like lost files;
+        // say what happened and offer a retry.
+        setToastMessage({
+          title: t('loadFailed'),
+          message: isNetworkError(err) ? t('networkError') : '',
+          type: 'error',
+          actionLabel: t('retry'),
+          onAction: () => loadDirectory(folderId, true),
+        });
+        setTimeout(() => setToastMessage(null), 8000);
+      }
     } finally {
-      setLoadingFolder(false);
+      loadInFlightRef.current = false;
+      if (!silent) setLoadingFolder(false);
+      const queued = loadQueuedRef.current;
+      loadQueuedRef.current = null;
+      if (queued) loadDirectory(queued.folderId, true, queued.silent);
     }
   };
 
@@ -709,14 +732,29 @@ export default function App() {
   }, [appState, currentFolderId, currentView]);
 
   const lastSyncRef = useRef(0);
+  const uploadingRef = useRef(false);
+  uploadingRef.current = Object.values(activeUploadsTracker)
+    .some(u => u.status === 'uploading' || u.status === 'queued');
   useEffect(() => {
     if (appState !== 'unlocked') return;
     const sync = () => {
       const now = Date.now();
-      if (now - lastSyncRef.current < 10_000) return;
+      if (!syncDue(lastSyncRef.current, now)) return;
       lastSyncRef.current = now;
-      loadDirectory(currentFolderId, true);
+      loadDirectory(currentFolderId, true, true);
     };
+    // Light polling while visible: a change from another device
+    // shows up within ~20 s. Pauses when hidden/offline/uploading
+    // or in data-saver mode (see lib/sync-poll.ts).
+    const poll = setInterval(() => {
+      if (!shouldSyncPoll({
+        visible: document.visibilityState === 'visible',
+        online: navigator.onLine,
+        uploading: uploadingRef.current,
+        saveData: !!(navigator as any).connection?.saveData,
+      })) return;
+      sync();
+    }, SYNC_POLL_INTERVAL_MS);
     const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
     const onOnline = () => {
       setToastMessage({ title: t('backOnline'), message: '', type: 'success' });
@@ -732,6 +770,7 @@ export default function App() {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
+      clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', sync);
       window.removeEventListener('online', onOnline);
@@ -777,10 +816,10 @@ export default function App() {
       setSearchResults([]);
       return;
     }
-    const query = searchQuery.toLowerCase();
-    const results = allFlattenedNodes.filter(node => node.name.toLowerCase().includes(query)).slice(0, 50);
-    setSearchResults(results);
-  }, [searchQuery, allFlattenedNodes]);
+    // Search and the type filter compose: with "Gambar" active,
+    // search only suggests images.
+    setSearchResults(filterNodes(allFlattenedNodes, typeFilter, searchQuery).slice(0, 50));
+  }, [searchQuery, allFlattenedNodes, typeFilter]);
 
   // VFS Navigation
   const handleNavigateFolder = (folderId: string) => {
@@ -941,17 +980,15 @@ export default function App() {
       } catch (err: any) {
         failureCount += 1;
         console.error('[Upload] Telegram process failed:', err);
+        const fe = friendlyError(err, t('uploadFailedGeneric'));
+        const clearMessage = 'key' in fe ? t(fe.key) : fe.text;
         setActiveTransfers(prev => prev.map(transfer =>
-          transfer.id === txId ? { ...transfer, status: `Error: ${err.message}` } : transfer
+          transfer.id === txId ? { ...transfer, status: `${t('uploadFailed')}: ${clearMessage}` } : transfer
         ));
         setActiveUploadsTracker(prev => ({
           ...prev,
-          [txId]: { ...prev[txId], status: 'error', errorMessage: err.message }
+          [txId]: { ...prev[txId], status: 'error', errorMessage: clearMessage }
         }));
-        const rawMessage = String(err?.message || '');
-        const clearMessage = /cannot read|undefined|null|typeerror|failed to fetch|networkerror/i.test(rawMessage)
-          ? t('uploadFailedGeneric')
-          : rawMessage;
         setToastMessage({
           title: t('uploadFailed'),
           message: `${file.name}: ${clearMessage}`,
@@ -1037,7 +1074,10 @@ export default function App() {
       setTimeout(() => setDownloadProgress(prev => prev.status === 'success' ? { status: 'idle', progress: 0, fileName: '' } : prev), 3000);
       setTimeout(() => setActiveTransfers(prev => prev.filter(t => t.id !== txId)), 3000);
     } catch (err: any) {
-      const message = err.message === 'WRONG_PASSPHRASE' ? t('passphraseWrong') : err.message;
+      const fe = friendlyError(err, t('downloadFailed'));
+      const message = err.message === 'WRONG_PASSPHRASE'
+        ? t('passphraseWrong')
+        : ('key' in fe ? t(fe.key) : fe.text);
       setActiveTransfers(prev => prev.map(transfer => transfer.id === txId ? { ...transfer, status: `${t('downloadFailed')}: ${message}` } : transfer));
       setDownloadProgress(prev => ({ ...prev, status: 'error', errorMessage: message }));
       if (err.message === 'WRONG_PASSPHRASE') throw err;
@@ -1059,11 +1099,12 @@ export default function App() {
     return (<Suspense fallback={null}><AnonymousShareView shareToken={shareToken} /></Suspense>);
   }
 
-  if (isUserAuthenticated && accountStatus === 'pending') {
+  if (isUserAuthenticated && (accountStatus === 'pending' || accountStatus === 'disabled')) {
     return (
       <Suspense fallback={null}>
         <ActivationScreen
           email={activeUser?.email}
+          disabled={accountStatus === 'disabled'}
           onActivated={() => window.location.assign('/files')}
         />
       </Suspense>
@@ -1162,7 +1203,8 @@ export default function App() {
 
               {/* The sorting logic block */}
               {(() => {
-                const sortedNodes = [...vfsNodes].sort((a, b) => {
+                const filteredNodes = filterNodes(vfsNodes, typeFilter);
+                const sortedNodes = [...filteredNodes].sort((a, b) => {
                   let comparison = 0;
                   if (sortKey === 'Alphabetical') {
                     comparison = a.name.localeCompare(b.name);
@@ -1181,7 +1223,7 @@ export default function App() {
                         <div className="relative shrink-0" ref={newMenuRef}>
                           <button
                             onClick={() => setIsNewMenuOpen(prev => !prev)}
-                            className="bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] text-white pl-4 pr-5 py-2.5 rounded-full font-medium transition-all flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            className="bg-indigo-600 hover:bg-indigo-500 active:scale-[.99] text-white pl-4 pr-5 py-2.5 min-h-[44px] rounded-full font-medium transition-all flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                           >
                             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -1240,8 +1282,8 @@ export default function App() {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                             </svg>
                           </div>
-                          <input 
-                            type="text" 
+                          <input
+                            type="text" aria-label={t('searchFiles')}
                             placeholder={t('searchFiles')} maxLength={200} 
                             value={searchQuery}
                             onChange={(e) => {
@@ -1279,7 +1321,7 @@ export default function App() {
                             }}
                             onFocus={() => setIsSearchFocused(true)}
                             onBlur={() => setTimeout(() => setIsSearchFocused(false), 200)}
-                            className="w-full md:w-64 bg-base/60 hover:bg-surface-3/40 focus:bg-surface-2 text-zinc-100 placeholder-zinc-500 text-sm rounded-full focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border focus:border-indigo-500 border border-border-subtle/60 pl-11 pr-4 py-2.5 transition-all"
+                            className="w-full md:w-64 min-h-[44px] bg-base/60 hover:bg-surface-3/40 focus:bg-surface-2 text-zinc-100 placeholder-zinc-400 text-sm rounded-full focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border focus:border-indigo-500 border border-border-subtle/60 pl-11 pr-4 py-2.5 transition-all"
                           />
                           
                           {/* Search Results Dropdown */}
@@ -1338,7 +1380,7 @@ export default function App() {
                             id="sort-select"
                             value={sortKey}
                             onChange={(e) => setSortKey(e.target.value as any)}
-                            className="min-w-[132px] bg-surface-2 border border-border-subtle/60 text-zinc-200 text-sm rounded-lg px-3 py-2.5 cursor-pointer focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                            className="min-w-[132px] min-h-[44px] bg-surface-2 border border-border-subtle/60 text-zinc-200 text-sm rounded-lg px-3 py-2.5 cursor-pointer focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                           >
                             <option value="Alphabetical">{t('alphabetical')}</option>
                             <option value="Last Modified">{t('lastModified')}</option>
@@ -1347,7 +1389,7 @@ export default function App() {
                           <button 
                             aria-label={sortDirection === 'asc' ? t('ascending') : t('descending')}
                             onClick={() => setSortDirection(d => d === 'asc' ? 'desc' : 'asc')}
-                            className="p-2.5 bg-base/60 border border-border-subtle/40 text-zinc-300 rounded-lg shadow-sm hover:bg-surface-3/40 transition-colors"
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-base/60 border border-border-subtle/40 text-zinc-300 rounded-lg shadow-sm hover:bg-surface-3/40 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
                           >
                             {sortDirection === 'asc' ? (
                               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" /></svg>
@@ -1359,14 +1401,16 @@ export default function App() {
                             <button
                               aria-label={t('gridView')}
                               onClick={() => setIsGridView(true)}
-                              className={`p-1.5 rounded transition-colors ${isGridView ? 'bg-surface-3/60 text-zinc-200 shadow-sm' : 'text-zinc-400 hover:text-zinc-300'}`}
+                              aria-pressed={isGridView}
+                              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${isGridView ? 'bg-surface-3/60 text-zinc-200 shadow-sm' : 'text-zinc-400 hover:text-zinc-300'}`}
                             >
                               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" /></svg>
                             </button>
                             <button
                               aria-label={t('listView')}
                               onClick={() => setIsGridView(false)}
-                              className={`p-1.5 rounded transition-colors ${!isGridView ? 'bg-surface-3/60 text-zinc-200 shadow-sm' : 'text-zinc-400 hover:text-zinc-300'}`}
+                              aria-pressed={!isGridView}
+                              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${!isGridView ? 'bg-surface-3/60 text-zinc-200 shadow-sm' : 'text-zinc-400 hover:text-zinc-300'}`}
                             >
                               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
                             </button>
@@ -1374,7 +1418,7 @@ export default function App() {
                           
                           <button 
                             onClick={() => loadDirectory(currentFolderId, true)}
-                            className="p-1.5 ml-2 bg-base/60 border border-border-subtle/40 text-zinc-400 rounded-lg shadow-sm hover:bg-surface-3/40 hover:text-zinc-300 transition-colors"
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center ml-2 bg-base/60 border border-border-subtle/40 text-zinc-400 rounded-lg shadow-sm hover:bg-surface-3/40 hover:text-zinc-300 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             title={t('refresh')} aria-label={t('refresh')}
                           >
                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1384,6 +1428,30 @@ export default function App() {
                         </div>
                       </div>
                       
+                      {/* Type filter: composes with search + sort. */}
+                      <div className="flex flex-wrap gap-2" role="group" aria-label={t('filterByType')}>
+                        {FILE_TYPE_FILTERS.map((f) => {
+                          const label = t(({
+                            all: 'filterAll', image: 'filterImage', video: 'filterVideo',
+                            audio: 'filterAudio', document: 'filterDocument',
+                            archive: 'filterArchive', other: 'filterOther',
+                          } as const)[f]);
+                          const count = f === 'all'
+                            ? vfsNodes.length
+                            : vfsNodes.filter(n => n.type === 'file' && fileTypeOf(n.name, n.mimeType) === f).length;
+                          const active = typeFilter === f;
+                          return (
+                            <button
+                              key={f} type="button" aria-pressed={active}
+                              onClick={() => setTypeFilter(f)}
+                              className={`min-h-[40px] px-3.5 py-2 rounded-full text-sm font-medium border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${active ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-surface-2 border-border-subtle/60 text-zinc-300 hover:text-zinc-100 hover:bg-surface-hover'}`}
+                            >
+                              {label} <span className={active ? 'text-indigo-100' : 'text-zinc-400'}>({count})</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
                       <div className="w-full">
                         <Breadcrumbs 
                           path={breadcrumbs} 
@@ -1392,6 +1460,16 @@ export default function App() {
                       </div>
 
                       <div className="bg-surface-2/30 border border-border-subtle/40 shadow-sm rounded-xl p-3 sm:p-6 min-h-[320px] sm:min-h-[500px]">
+                      {!loadingFolder && typeFilter !== 'all' && sortedNodes.length === 0 && vfsNodes.length > 0 ? (
+                        <div className="flex flex-col items-center justify-center gap-2 py-16 text-center px-4">
+                          <p className="text-base font-semibold text-zinc-200">{t('noFilesOfType')}</p>
+                          <p className="text-sm text-zinc-400">{t('noFilesOfTypeHint')}</p>
+                          <button type="button" onClick={() => setTypeFilter('all')}
+                            className="mt-2 min-h-[44px] px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            {t('clearFilter')}
+                          </button>
+                        </div>
+                      ) : (
                       <Suspense fallback={<ViewSkeleton />}>
                       <FileExplorer 
                         nodes={sortedNodes}
@@ -1441,6 +1519,7 @@ export default function App() {
                   }}
                       />
                       </Suspense>
+                      )}
               </div>
             </div>
           );
@@ -1463,7 +1542,7 @@ export default function App() {
           )}
           {currentView === 'trash' && (
             <Suspense fallback={<ViewSkeleton />}>
-              <TrashView onChanged={() => loadDirectory(currentFolderId, true)} />
+              <TrashView userId={activeUser?.id} onChanged={() => loadDirectory(currentFolderId, true)} />
             </Suspense>
           )}
           {currentView === 'admin' && isAdmin && (
@@ -1476,7 +1555,17 @@ export default function App() {
               <ProfileView
                 activeUser={activeUser}
                 vfsNodes={allFlattenedNodes}
+                isAdmin={isAdmin}
                 onNameChange={(name) => setActiveUser((u: any) => (u ? { ...u, name } : u))}
+                onAccountDeleted={async () => {
+                  registryCacheRef.current = null;
+                  setAllFlattenedNodes([]);
+                  setVfsNodes([]);
+                  setIsAdmin(false);
+                  try { await authClient.signOut(); } catch { /* account already gone */ }
+                  setIsUserAuthenticated(false);
+                  setCurrentView('vfs');
+                }}
               />
             </Suspense>
           )}
@@ -1656,7 +1745,7 @@ export default function App() {
                       setNewFolderName('');
                     } catch (err: any) {
                       console.error('Folder creation failed:', err);
-                      setToastMessage({ title: t('createFolder'), message: isNetworkError(err) ? t('networkError') : (err.message || ''), type: 'error' });
+                      setToastMessage({ title: t('createFolder'), message: (() => { const fe = friendlyError(err, t('folderNameInvalid')); return 'key' in fe ? t(fe.key) : fe.text; })(), type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }
@@ -1688,7 +1777,7 @@ export default function App() {
                       setNewFolderName('');
                     } catch (err: any) {
                       console.error('Folder creation failed:', err);
-                      setToastMessage({ title: t('createFolder'), message: isNetworkError(err) ? t('networkError') : (err.message || ''), type: 'error' });
+                      setToastMessage({ title: t('createFolder'), message: (() => { const fe = friendlyError(err, t('folderNameInvalid')); return 'key' in fe ? t(fe.key) : fe.text; })(), type: 'error' });
                       setTimeout(() => setToastMessage(null), 4000);
                     }
                   }
@@ -1776,8 +1865,8 @@ export default function App() {
               <div className="flex items-center gap-1">
                 <button 
                   onClick={() => setIsUploadMinimized(true)}
-                  className="text-slate-400 hover:text-zinc-100 p-1 rounded-full focus:outline-none hover:bg-slate-700 transition-colors"
-                  title={t('minimize')}
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-zinc-100 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 hover:bg-slate-700 transition-colors"
+                  title={t('minimize')} aria-label={t('minimize')}
                 >
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
@@ -1786,8 +1875,8 @@ export default function App() {
                 {!Object.values(activeUploadsTracker).some(u => u.status === 'uploading') && (
                   <button 
                     onClick={() => setActiveUploadsTracker({})}
-                    className="text-slate-400 hover:text-zinc-100 p-1 rounded-full focus:outline-none hover:bg-slate-700 transition-colors"
-                    title={t('close')}
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-zinc-100 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 hover:bg-slate-700 transition-colors"
+                    title={t('close')} aria-label={t('close')}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -1879,8 +1968,8 @@ export default function App() {
                 {downloadProgress.status !== 'error' && (
                   <button 
                     onClick={() => setDownloadProgress(prev => ({ ...prev, isMinimized: true }))}
-                    className="text-slate-400 hover:text-zinc-100 p-1 rounded-full focus:outline-none hover:bg-slate-800 transition-colors"
-                    title={t('minimize')}
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-zinc-100 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 hover:bg-slate-800 transition-colors"
+                    title={t('minimize')} aria-label={t('minimize')}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
@@ -1889,8 +1978,8 @@ export default function App() {
                 )}
                 <button 
                   onClick={() => setDownloadProgress({ status: 'idle', progress: 0, fileName: '', isMinimized: false })}
-                  className="text-slate-400 hover:text-zinc-100 p-1 rounded-full focus:outline-none hover:bg-slate-800 transition-colors"
-                  title={t('close')}
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-zinc-100 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 hover:bg-slate-800 transition-colors"
+                  title={t('close')} aria-label={t('close')}
                 >
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -1957,7 +2046,7 @@ export default function App() {
             <button
               type="button" aria-label={t('close')}
               onClick={() => setToastMessage(null)}
-              className="shrink-0 grid size-9 place-items-center -m-1 text-current opacity-60 hover:opacity-100 transition-opacity"
+              className="shrink-0 grid size-10 place-items-center -m-1 text-current opacity-60 hover:opacity-100 transition-opacity focus:outline-none focus:ring-2 focus:ring-indigo-500 rounded-full"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>

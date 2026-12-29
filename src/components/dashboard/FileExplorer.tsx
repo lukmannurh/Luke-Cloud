@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { VFSNode } from '../../types';
 import { Card } from '../ui/Card';
-import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, MoreVertical } from 'lucide-react';
+import { ImageIcon, VideoIcon, FileAudio, FileText, FileArchive, Folder, File, Download, Copy, Edit2, Link, Info, X, MoreVertical, Play } from 'lucide-react';
 
 import { supabase } from '../../lib/services/supabaseClient';
 import { Skeleton } from '../ui/Skeleton';
@@ -12,6 +12,76 @@ const DirectoryPickerModal = lazy(() => import('./DirectoryPickerModal').then(m 
 import { effectiveSize, encryptionOf } from '../../lib/crypto';
 import { Lock } from 'lucide-react';
 import { cleanNodeName, NODE_NAME_MAX } from '../../lib/robust';
+import { downloadService } from '../../lib/services/download.service';
+import { thumbnailEligible, thumbnailLimiter, makeThumbnailUrl } from '../../lib/thumbnail';
+import { fileTypeOf } from '../../lib/file-categories';
+import { useFocusTrap } from '../../lib/focus-trap';
+
+/**
+ * Lazy grid thumbnail for small plain images (see lib/thumbnail.ts
+ * for the RAM budget). Fetches only when scrolled near, at most
+ * THUMBNAIL_CONCURRENCY at a time; the object URL is revoked on
+ * unmount. Any failure keeps the plain icon.
+ */
+function ImageThumbnail({ node, fallback }: { node: VFSNode; fallback: React.ReactNode }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const eligible = thumbnailEligible(node);
+
+  useEffect(() => {
+    if (!eligible || url || failed) return;
+    const host = hostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    let created: string | null = null;
+    const load = () => {
+      thumbnailLimiter.run(async () => {
+        if (cancelled) return;
+        try {
+          const blob = await downloadService.downloadNodeById(
+            node.id, effectiveSize(node), undefined, node.mimeType);
+          if (cancelled) return;
+          created = await makeThumbnailUrl(blob);
+          if (cancelled) {
+            if (created) URL.revokeObjectURL(created);
+            created = null;
+            return;
+          }
+          if (created) setUrl(created); else setFailed(true);
+        } catch {
+          if (!cancelled) setFailed(true);
+        }
+      }).catch(() => { if (!cancelled) setFailed(true); });
+    };
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        observer.disconnect();
+        load();
+      }
+    }, { rootMargin: '200px' });
+    observer.observe(host);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      if (created) URL.revokeObjectURL(created);
+    };
+    // node identity/size are stable per card; url/failed latch the result
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eligible, node.id]);
+
+  // Revoke the kept thumbnail when the card unmounts.
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+
+  return (
+    <div ref={hostRef} className="flex items-center justify-center w-full h-full">
+      {url ? (
+        <img src={url} alt="" loading="lazy" decoding="async"
+          className="w-full h-full object-cover" />
+      ) : fallback}
+    </div>
+  );
+}
 
 
 const getFileIconInfo = (filename: string) => {
@@ -75,6 +145,9 @@ export function FileExplorer({
   const [renameInput, setRenameInput] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const shareBusyRef = useRef(false);
+  const downloadTrapRef = useFocusTrap<HTMLDivElement>(!!downloadConfirmNode);
+  const renameTrapRef = useFocusTrap<HTMLDivElement>(!!renameNode);
+  const infoTrapRef = useFocusTrap<HTMLDivElement>(!!infoNode);
   const [pickerModalNode, setPickerModalNode] = useState<{ node: VFSNode, type: 'copy' | 'move' } | null>(null);
   // Incremental rendering: a folder with thousands of files used to
   // mount every card (and a Radix menu) at once. Render in pages of
@@ -160,7 +233,7 @@ export function FileExplorer({
             </svg>
           </div>
           <h2 className="text-lg font-semibold text-zinc-200 mb-2">{t('emptyFolder')}</h2>
-          <p className="text-sm text-zinc-400">{t('emptyFolderHint')}</p>
+          <p className="text-sm text-zinc-300">{t('emptyFolderHint')}</p>
         </div>
       </div>
     );
@@ -315,7 +388,13 @@ export function FileExplorer({
             <div
               key={folder.id}
               onClick={() => onNavigateFolder(folder.id)}
-              className="text-left cursor-pointer focus:outline-none relative w-full min-h-[160px] shrink-0 min-w-0"
+              role="button" tabIndex={0} aria-label={folder.name}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault(); onNavigateFolder(folder.id);
+                }
+              }}
+              className="text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl relative w-full min-h-[160px] shrink-0 min-w-0"
               onDragOver={(e) => e.preventDefault()}
               onDragEnter={() => setDragOverFolderId(folder.id)}
               onDragLeave={() => setDragOverFolderId(null)}
@@ -348,18 +427,31 @@ export function FileExplorer({
               <div
                 key={file.id}
                 onClick={() => setPreviewNode(file)}
-                className="text-left cursor-pointer focus:outline-none relative w-full min-h-[160px] shrink-0 min-w-0"
+                role="button" tabIndex={0} aria-label={file.name}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault(); setPreviewNode(file);
+                  }
+                }}
+                className="text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl relative w-full min-h-[160px] shrink-0 min-w-0"
                 draggable={true}
                 onDragStart={(e) => {
                   e.dataTransfer.setData("text/plain", file.id);
                 }}
               >
                 <Card hoverable className={`h-full min-h-[160px] flex flex-col p-4 bg-surface-2 overflow-hidden hover:bg-surface-hover border cursor-pointer shadow-sm rounded-xl transition-all ${highlightedNodeId === file.id ? 'border-indigo-400 bg-indigo-500/10 scale-[1.02] ring-2 ring-indigo-500 animate-pulse' : 'border-border-subtle/40'}`}>
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center justify-center p-2 bg-base/60 rounded-lg border border-border-subtle/40">
-                      {icon}
+                  <div className="flex justify-between items-start gap-2 mb-3">
+                    <div className="relative flex-1 min-w-0 h-20 overflow-hidden bg-base/60 rounded-lg border border-border-subtle/40">
+                      <ImageThumbnail node={file} fallback={icon} />
+                      {fileTypeOf(file.name, file.mimeType) === 'video' && (
+                        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+                          <span className="grid size-9 place-items-center rounded-full bg-black/55 text-white">
+                            <Play className="w-4 h-4 fill-current" />
+                          </span>
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       {renderContextMenu(file)}
                     </div>
                   </div>
@@ -388,7 +480,13 @@ export function FileExplorer({
               <div
                 key={folder.id}
                 onClick={() => onNavigateFolder(folder.id)}
-                className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === folder.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
+                role="button" tabIndex={0} aria-label={folder.name}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault(); onNavigateFolder(folder.id);
+                  }
+                }}
+                className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${highlightedNodeId === folder.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
                 onDragOver={(e) => e.preventDefault()}
                 onDragEnter={() => setDragOverFolderId(folder.id)}
                 onDragLeave={() => setDragOverFolderId(null)}
@@ -419,7 +517,13 @@ export function FileExplorer({
                 <div
                   key={file.id}
                   onClick={() => setPreviewNode(file)}
-                  className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors ${highlightedNodeId === file.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
+                  role="button" tabIndex={0} aria-label={file.name}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault(); setPreviewNode(file);
+                    }
+                  }}
+                  className={`grid grid-cols-12 gap-4 p-4 items-center cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${highlightedNodeId === file.id ? 'bg-indigo-500/10 ring-2 ring-indigo-500 animate-pulse' : 'hover:bg-surface-hover'}`}
                   draggable={true}
                   onDragStart={(e) => {
                     e.dataTransfer.setData("text/plain", file.id);
@@ -466,7 +570,7 @@ export function FileExplorer({
 
       {/* Download Confirmation Interceptor */}
       {downloadConfirmNode && (
-        <div className="fixed inset-0 z-[60] bg-base/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div ref={downloadTrapRef} role="dialog" aria-modal="true" aria-label={t('downloadFile')} className="fixed inset-0 z-[60] bg-base/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-surface-2 rounded-2xl w-full max-w-md shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] ring-1 ring-overlay/5 border border-border-subtle/40">
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-indigo-500/10 text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -484,7 +588,7 @@ export function FileExplorer({
             <div className="flex gap-3 w-full mt-2">
               <button
                 onClick={() => setDownloadConfirmNode(null)}
-                className="flex-1 px-4 py-2.5 rounded-lg font-medium text-zinc-300 bg-surface-3/40 hover:bg-surface-3/60 transition-colors"
+                className="flex-1 px-4 py-2.5 min-h-[44px] rounded-lg font-medium text-zinc-300 bg-surface-3/40 hover:bg-surface-3/60 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 {t('cancel')}
               </button>
@@ -494,7 +598,7 @@ export function FileExplorer({
                   setDownloadConfirmNode(null);
                   setPreviewNode(null);
                 }}
-                className="flex-1 px-4 py-2.5 rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm hover:shadow transition-all"
+                className="flex-1 px-4 py-2.5 min-h-[44px] rounded-lg font-medium text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm hover:shadow transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 {t('proceed')}
               </button>
@@ -506,10 +610,10 @@ export function FileExplorer({
       {infoNode && (
         <>
           <div className="fixed inset-0 z-[60] bg-base/40 backdrop-blur-sm transition-opacity" onClick={() => setInfoNode(null)}></div>
-          <div className="fixed inset-y-0 right-0 z-[70] w-full max-w-sm bg-surface-2 shadow-2xl border-l border-border-subtle/40 transform transition-transform duration-200 ease-in-out translate-x-0 flex flex-col">
+          <div ref={infoTrapRef} role="dialog" aria-modal="true" aria-label={t('details')} className="fixed inset-y-0 right-0 z-[70] w-full max-w-sm bg-surface-2 shadow-2xl border-l border-border-subtle/40 transform transition-transform duration-200 ease-in-out translate-x-0 flex flex-col">
             <div className="p-4 border-b border-border-subtle/40 flex items-center justify-between">
               <h3 className="font-medium text-zinc-100 text-lg">{t('details')}</h3>
-              <button onClick={() => setInfoNode(null)} className="p-2 text-zinc-400 hover:bg-surface-3/40 rounded-full transition-colors">
+              <button onClick={() => setInfoNode(null)} aria-label={t('closeDetails')} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-400 hover:bg-surface-3/40 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -566,7 +670,7 @@ export function FileExplorer({
 
       {/* Rename Modal */}
       {renameNode && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
+        <div ref={renameTrapRef} role="dialog" aria-modal="true" aria-label={t('rename')} className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-slate-900/90 rounded-2xl w-full max-w-sm shadow-2xl p-6 relative flex flex-col animate-[scaleIn_0.2s_ease-out] border border-slate-800 text-slate-100 backdrop-blur-xl">
             <h3 className="text-lg font-bold text-slate-100 mb-4">{t('rename')}</h3>
             <label htmlFor="rename-input" className="sr-only">{t('name')}</label>

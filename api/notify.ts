@@ -42,6 +42,7 @@ export default async function handler(req: any, res: any) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: target, text: message.slice(0, 1000) }),
+        signal: AbortSignal.timeout(15_000),
       });
       if (tg.ok) { botSuccess(index); return json(res, 200, { ok: true }); }
       botFailure(index, tg.status);

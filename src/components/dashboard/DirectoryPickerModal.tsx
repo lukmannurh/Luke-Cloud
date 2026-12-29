@@ -101,7 +101,7 @@ export function DirectoryPickerModal({ isOpen, onClose, onConfirm, title }: Dire
       <div className="bg-slate-900/90 border border-slate-800 text-slate-100 backdrop-blur-xl rounded-2xl w-full max-w-md shadow-2xl flex flex-col max-h-[90dvh] animate-[scaleIn_0.2s_ease-out]">
         <div className="p-4 border-b border-slate-800 flex justify-between items-center">
           <h3 className="text-lg font-bold text-slate-100">{title}</h3>
-          <button onClick={onClose} aria-label={t('close')} className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus:ring-2 focus:ring-slate-600 focus:outline-none">
+          <button onClick={onClose} aria-label={t('close')} className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors focus:ring-2 focus:ring-indigo-500 focus:outline-none">
             <X className="w-5 h-5" />
           </button>
         </div>

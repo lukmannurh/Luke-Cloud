@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette } from 'lucide-react';
+import { User, KeyRound, FolderOpen, HardDrive, CalendarDays, Mail, AtSign, ShieldCheck, Copy, Languages, Palette, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/services/supabaseClient';
 import type { VFSNode } from '../../types';
 import { usePreferences, LanguageToggle, ThemeToggle, TextSizeToggle } from '../../lib/preferences';
@@ -9,12 +9,14 @@ interface ProfileViewProps {
   activeUser: any;
   vfsNodes: VFSNode[];
   onNameChange?: (name: string) => void;
+  isAdmin?: boolean;
+  onAccountDeleted?: () => void;
 }
 
 const inputClass =
-  'w-full rounded-lg bg-surface-2 border border-border-subtle px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 min-h-[44px]';
+  'w-full rounded-lg bg-surface-2 border border-border-subtle px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 min-h-[44px]';
 
-export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewProps) => {
+export const ProfileView = ({ activeUser, vfsNodes, onNameChange, isAdmin = false, onAccountDeleted }: ProfileViewProps) => {
   const { t, formatSize, formatDate, language, themePreference } = usePreferences();
   const [displayName, setDisplayName] = useState<string>(activeUser?.name || '');
   const [nameBusy, setNameBusy] = useState(false);
@@ -28,6 +30,11 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryMsg, setRecoveryMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteUsername, setDeleteUsername] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteMsg, setDeleteMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const stats = useMemo(() => {
     const files = vfsNodes.filter((n) => n.type === 'file');
@@ -137,6 +144,52 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
     }
   };
 
+  const deleteAccount = async () => {
+    setDeleteMsg(null);
+    if (deleteUsername.trim().toLowerCase() !== String(username).trim().toLowerCase()) {
+      setDeleteMsg({ ok: false, text: t('deleteAccountWrongUsername') });
+      return;
+    }
+    if (hasPasswordLogin && !deletePassword) {
+      setDeleteMsg({ ok: false, text: t('deleteAccountWrongPassword') });
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetchWithTimeout('/api/auth/delete-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          username: deleteUsername.trim(),
+          ...(hasPasswordLogin ? { password: deletePassword } : {}),
+        }),
+      }, 120_000);
+      const data = await res.json().catch(() => ({} as any));
+      if (res.ok && data.ok) {
+        setDeleteMsg({ ok: true, text: t('deleteAccountDone') });
+        onAccountDeleted?.();
+        return;
+      }
+      const text =
+        data.error === 'wrong_username' ? t('deleteAccountWrongUsername')
+        : data.error === 'wrong_password' ? t('deleteAccountWrongPassword')
+        : data.error === 'admin_cannot_self_delete' ? t('deleteAccountAdminNote')
+        : data.error === 'chunk_delete_failed' || data.error === 'files_blocked'
+          ? t('deleteAccountPartial')
+          : t('deleteAccountFailed');
+      setDeleteMsg({ ok: false, text });
+    } catch {
+      setDeleteMsg({ ok: false, text: t('deleteAccountFailed') });
+    } finally {
+      setDeleteBusy(false);
+      setDeletePassword('');
+    }
+  };
+
   const rows = [
     { icon: AtSign, label: t('username'), value: username },
     { icon: Mail, label: t('email'), value: email },
@@ -169,7 +222,7 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {rows.map(({ icon: Icon, label, value }) => (
             <div key={label} className="rounded-lg bg-surface-2/60 border border-overlay/5 px-3 py-2.5">
-              <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-zinc-500">
+              <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
                 <Icon className="w-3.5 h-3.5" /> {label}
               </dt>
               <dd className="text-sm text-zinc-200 mt-1 break-all">{value}</dd>
@@ -299,6 +352,72 @@ export const ProfileView = ({ activeUser, vfsNodes, onNameChange }: ProfileViewP
           </div>
         </section>
       )}
+
+      <section className="rounded-2xl border border-red-500/40 bg-surface-2 p-5 flex flex-col gap-4">
+        <h3 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
+          <Trash2 className="w-5 h-5 text-red-400" /> {t('deleteAccount')}
+        </h3>
+        <p className="text-sm text-zinc-300">{t('deleteAccountHint')}</p>
+        {isAdmin ? (
+          <p className="text-sm text-zinc-300">{t('deleteAccountAdminNote')}</p>
+        ) : !deleteOpen ? (
+          <button
+            type="button" onClick={() => setDeleteOpen(true)}
+            className="self-start rounded-lg border border-red-500/50 text-red-400 hover:bg-red-500/10 text-sm font-medium px-4 py-2.5 min-h-[44px] focus:outline-none focus:ring-2 focus:ring-red-500"
+          >
+            {t('deleteAccount')}
+          </button>
+        ) : (
+          <>
+            {!hasPasswordLogin && (
+              <p className="text-sm text-zinc-300">{t('deleteAccountGoogleNote')}</p>
+            )}
+            <div className="flex flex-col gap-2">
+              <label htmlFor="delete-username" className="text-sm font-medium text-zinc-300">
+                {t('deleteAccountConfirmLabel', { username })}
+              </label>
+              <input id="delete-username" autoComplete="off" className={inputClass}
+                value={deleteUsername} onChange={(e) => setDeleteUsername(e.target.value)}
+                placeholder={username} />
+            </div>
+            {hasPasswordLogin && (
+              <div className="flex flex-col gap-2">
+                <label htmlFor="delete-password" className="text-sm font-medium text-zinc-300">
+                  {t('deleteAccountPasswordLabel')}
+                </label>
+                <input id="delete-password" type="password" autoComplete="current-password"
+                  maxLength={PASSWORD_MAX} className={inputClass}
+                  value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder={t('currentPassword')} />
+              </div>
+            )}
+            {deleteMsg && (
+              <p role={deleteMsg.ok ? 'status' : 'alert'}
+                className={`text-sm ${deleteMsg.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+                {deleteMsg.text}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button" onClick={deleteAccount} disabled={deleteBusy}
+                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2.5 min-h-[44px] focus:outline-none focus:ring-2 focus:ring-red-500"
+              >
+                {deleteBusy ? t('deletingAccount') : t('deleteAccountButton')}
+              </button>
+              <button
+                type="button" disabled={deleteBusy}
+                onClick={() => { setDeleteOpen(false); setDeleteUsername(''); setDeletePassword(''); setDeleteMsg(null); }}
+                className="rounded-lg border border-border-subtle/60 text-zinc-200 hover:bg-surface-3/40 disabled:opacity-50 text-sm font-medium px-4 py-2.5 min-h-[44px] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {t('cancel')}
+              </button>
+            </div>
+          </>
+        )}
+        {deleteMsg && !deleteOpen && (
+          <p className={`text-sm ${deleteMsg.ok ? 'text-emerald-400' : 'text-red-400'}`}>{deleteMsg.text}</p>
+        )}
+      </section>
     </div>
   );
 };

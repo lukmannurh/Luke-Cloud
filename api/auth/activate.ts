@@ -36,5 +36,5 @@ export default async function handler(req: any, res: any) {
   }
   const status = String(data || 'invalid');
   res.setHeader('Cache-Control', 'no-store');
-  return json(res, status === 'active' ? 200 : status === 'locked' ? 429 : 400, { status });
+  return json(res, status === 'active' ? 200 : status === 'locked' ? 429 : status === 'disabled' ? 403 : 400, { status });
 }

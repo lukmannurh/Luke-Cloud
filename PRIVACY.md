@@ -16,6 +16,10 @@ Luke Cloud is a private, invite-only file storage app.
 - **Recovery codes** are stored only as SHA-256 hashes. The code
   itself is shown once when generated.
 - **Invite codes** are stored only as hashes.
+- A daily **metadata backup** (file/folder map and chunk references,
+  no passwords, tokens, or share-link hashes) is sent to the owner's
+  private admin channel so the file map can be rebuilt if the
+  database is lost.
 
 ## What is not done
 
@@ -32,6 +36,11 @@ the link, without signing in, until the owner stops sharing or
 moves the item to Trash. Share links are not listed publicly.
 
 ## Deletion
+
+You can delete your whole account yourself from Profile: after
+confirming your username (and password, when the account has one),
+all your files, Trash items, share links, profile and sign-in are
+deleted. Admin accounts cannot use self-service deletion.
 
 Deleting an item moves it to Trash for 30 days. Permanent deletion
 (from Trash, or by the daily server purge after 30 days) removes

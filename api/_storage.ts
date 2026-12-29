@@ -29,15 +29,24 @@ export interface NodeRow {
 }
 
 export function parseChunks(rawRef: any): Chunk[] {
-  const list = Array.isArray(rawRef?.chunks) ? rawRef.chunks : [];
+  // raw_ref is client-writable JSON: anything malformed (not an
+  // object, chunks not an array, null/string entries, non-numeric
+  // fields) must become a clean authorization error downstream,
+  // never a crash. Bad entries are dropped here; the size-sum and
+  // part-index checks in authorizedChunks then reject the file.
+  if (!rawRef || typeof rawRef !== 'object' || Array.isArray(rawRef)) return [];
+  const list = Array.isArray(rawRef.chunks) ? rawRef.chunks : [];
   return list
+    .filter((c: any) => c && typeof c === 'object' && !Array.isArray(c))
     .map((c: any, i: number) => ({
       partIndex: Number(c.partIndex ?? i),
       chunkSize: Number(c.chunkSize ?? c.size ?? 0),
-      fileId: c.fileId || c.file_id || undefined,
+      fileId: typeof (c.fileId || c.file_id) === 'string'
+        ? (c.fileId || c.file_id) : undefined,
       messageId: c.messageId ? Number(c.messageId) : undefined,
-      channelId: c.channelId || rawRef?.channelId || rawRef?.channel_id,
-      signature: c.signature || undefined,
+      channelId: typeof (c.channelId || rawRef.channelId || rawRef.channel_id) === 'string'
+        ? (c.channelId || rawRef.channelId || rawRef.channel_id) : undefined,
+      signature: typeof c.signature === 'string' ? c.signature : undefined,
     }))
     .sort((a: Chunk, b: Chunk) => a.partIndex - b.partIndex);
 }
@@ -50,9 +59,17 @@ export async function resolveNode(
   req: any, nodeId: string, shareToken?: string,
 ): Promise<ResolveResult> {
   const hasAuth = !!req.headers?.authorization;
+  // A share link must work even when the visitor happens to be signed
+  // in with a pending/disabled account or an expired token: owner
+  // access is tried first, and any failure there falls through to
+  // the share-token path instead of blocking the link.
+  let authFailure: ResolveResult | null = null;
   if (hasAuth) {
     const user = await requireUser(req);
-    if (!user) return { ok: false, status: 401, error: 'Unauthorized' };
+    if (!user) {
+      if (!shareToken) return { ok: false, status: 401, error: 'Unauthorized' };
+      authFailure = { ok: false, status: 401, error: 'Unauthorized' };
+    } else {
     // Activation, node row, and chunk registry in parallel (was
     // three sequential Supabase round-trips per download segment).
     // Results are only used after every check passes; the registry
@@ -67,15 +84,18 @@ export async function resolveNode(
       supabase.rpc('storage_chunks_for_node', { p_node_id: nodeId }),
     ]);
     if (activeRes.error || activeRes.data !== true) {
-      return { ok: false, status: 403, error: 'Account pending activation' };
+      authFailure = { ok: false, status: 403, error: 'Account pending activation' };
+    } else if (nodeRes.error) {
+      return { ok: false, status: 500, error: 'Lookup failed' };
+    } else {
+      const node = nodeRes.data;
+      if (node && node.user_id === user.id) {
+        if (regRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
+        return { ok: true, node: node as NodeRow, registry: (regRes.data || []) as RegistryChunk[], scope: 'owner' };
+      }
+      // Not the owner: fall through to share-token access if presented.
     }
-    if (nodeRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
-    const node = nodeRes.data;
-    if (node && node.user_id === user.id) {
-      if (regRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
-      return { ok: true, node: node as NodeRow, registry: (regRes.data || []) as RegistryChunk[], scope: 'owner' };
     }
-    // Not the owner: fall through to share-token access if presented.
   }
   if (shareToken) {
     const shareHash = sha256Hex(shareToken);
@@ -96,7 +116,7 @@ export async function resolveNode(
     if (regRes.error) return { ok: false, status: 500, error: 'Lookup failed' };
     return { ok: true, node: node as NodeRow, registry: (regRes.data || []) as RegistryChunk[], scope: 'share', shareHash };
   }
-  return { ok: false, status: 404, error: 'File not found' };
+  return authFailure || { ok: false, status: 404, error: 'File not found' };
 }
 
 /** Node row for a verified preview token (owner scope, incl. trash). */
@@ -189,6 +209,7 @@ async function botApiFileBytes(fileId: string, start: number, length: number): P
       if (!filePath) {
         const meta = await fetch(
           `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+          { signal: AbortSignal.timeout(30_000) },
         );
         const data: any = await meta.json().catch(() => null);
         if (!meta.ok || !data?.ok || !data.result?.file_path) {
@@ -202,7 +223,10 @@ async function botApiFileBytes(fileId: string, start: number, length: number): P
       }
       const fileRes = await fetch(
         `https://api.telegram.org/file/bot${token}/${filePath}`,
-        { headers: { Range: `bytes=${start}-${start + length - 1}` } },
+        {
+          headers: { Range: `bytes=${start}-${start + length - 1}` },
+          signal: AbortSignal.timeout(60_000),
+        },
       );
       if (!fileRes.ok && fileRes.status !== 206) {
         lastError = `file HTTP ${fileRes.status}`;
@@ -262,6 +286,7 @@ async function deleteTelegramMessage(token: string, chatId: string, messageId: n
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+        signal: AbortSignal.timeout(15_000),
       });
       const data: any = await res.json().catch(() => null);
       if (data?.ok) return true;
@@ -287,6 +312,7 @@ async function legacyBytesViaCopy(
           from_chat_id: formatBotChatId(channelId),
           message_id: messageId,
         }),
+        signal: AbortSignal.timeout(30_000),
       });
       const data: any = await copy.json().catch(() => null);
       const fileId = data?.result?.document?.file_id
