@@ -66,10 +66,14 @@ Luke Cloud is a small, private file home for a trusted circle. Accounts are invi
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshot-mobile.png" alt="Files on a phone" width="320">
-  <img src="docs/screenshot.png" alt="Luke Cloud sign-in screen" width="320">
-</p>
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshot-drive.png" alt="Files" width="240"><br>Files</td>
+    <td align="center"><img src="docs/screenshot-preview.png" alt="Preview" width="240"><br>Preview</td>
+    <td align="center"><img src="docs/screenshot-upload.png" alt="Upload" width="240"><br>Upload</td>
+    <td align="center"><img src="docs/screenshot-profile.png" alt="Profile" width="240"><br>Profile</td>
+  </tr>
+</table>
 
 ## Getting started
 
