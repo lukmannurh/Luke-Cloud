@@ -1,4 +1,11 @@
-# Security
+# Security Policy
+
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| Latest deployed release | Yes |
+| Older releases | No |
 
 ## Reporting a vulnerability
 
@@ -14,18 +21,12 @@ passwords in a report.
   after 7 days, and are stored only as hashes.
 - Storage credentials are server-only environment variables and are
   never present in the browser bundle.
-- File chunks are HMAC-signed by the server and checked against a
-  registry before download or deletion.
-- Database access is restricted by row-level security to the owner,
-  share access needs a random capability token (hash stored,
-  30-day expiry); anonymous listing is not possible. Pending
-  Google accounts have no data access until invite activation.
-- Recovery codes are single-use, stored only as SHA-256 hashes,
+- Each account can reach only its own files and items shared with
+  it. Share access needs a random link token, stored only as a
+  hash, expiring after 30 days. Pending Google accounts have no
+  file access until invite activation.
+- Recovery codes are single-use, stored only as hashes,
   rate-limited, and lock after repeated wrong attempts. A password
   reset revokes all existing sessions.
-- Files are not end-to-end encrypted; see PRIVACY.md for the
-  data-handling details.
-
-## Supported versions
-
-Only the deployed production version is supported.
+- Files are not end-to-end encrypted; see [PRIVACY.md](PRIVACY.md)
+  for the data-handling details.

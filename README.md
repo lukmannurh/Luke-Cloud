@@ -1,97 +1,98 @@
-# Luke Cloud
+<div align="center">
+  <img src="public/icons/icon-192.png" alt="Luke Cloud icon" width="96">
+  <h1>Luke Cloud</h1>
+  <p><strong>Private cloud storage for family and friends.</strong></p>
+  <p>An invite-only web app for files up to 1.8 GB, with sharing links, previews, trash, and an installable phone experience. No app store, no public sign-up.</p>
 
-Private cloud storage for family and friends, as an installable web app
-(PWA) with file sharing, previews, and offline support.
+  <p>
+    <a href="https://github.com/lukmannurh/Luke-Cloud/releases/latest"><img src="https://img.shields.io/github/v/release/lukmannurh/Luke-Cloud?style=flat-square&color=6c5ce7" alt="Latest release"></a>
+    <img src="https://img.shields.io/badge/platform-Web%20%7C%20PWA-333?style=flat-square" alt="Platforms: Web and PWA">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/lukmannurh/Luke-Cloud?style=flat-square&color=333" alt="License: MIT"></a>
+  </p>
 
-Live: https://luke-cloud.vercel.app
+  <p>
+    <a href="https://luke-cloud.vercel.app">Open Luke Cloud</a> ·
+    <a href="#features">Features</a> ·
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="#getting-started">Getting started</a> ·
+    <a href="#run-your-own">Run your own</a> ·
+    <a href="PRIVACY.md">Privacy</a> ·
+    <a href="SECURITY.md">Security</a>
+  </p>
+</div>
 
-![Luke Cloud sign-in screen](docs/screenshot.png)
+<p align="center">
+  <img src="docs/screenshot-mobile.png" alt="Luke Cloud on a phone, showing folders, file-type filters, and search" width="360">
+</p>
+
+## Why Luke Cloud
+
+Luke Cloud is a small, private file home for a trusted circle. Accounts are invite-only, the interface is in Bahasa Indonesia or English, and the app is built to stay light on modest phones and slow connections.
+
+## Table of contents
+
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [Run your own](#run-your-own)
+- [Notes](#notes)
+- [Privacy and security](#privacy-and-security)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Features
 
-- Upload, download, rename, move, copy, and delete files and folders
-- Up to **1.8 GB per file**, uploaded in 3.5 MB chunks (4 chunks in
-  parallel) with progress, automatic per-chunk retry, and resume:
-  re-selecting the same file after a failure or reload continues
-  from the chunks already stored instead of starting over.
-  0-byte files are supported. Files over 1.8 GB are rejected before
-  the upload starts. Note the practical cost: at 1 MB/s a 1.8 GB
-  upload takes about 30 minutes, and the tab must stay open
-- Large downloads stream to disk where the browser supports it
-  to the browser's default download folder, fetched in
-  parallel 4 MB segments and written in order
-- File-type filter (images, video, audio, documents, archives)
-  and image thumbnails in the grid
-- Drive-style preview for images, video, audio, PDF, and text
-  files, with zoom, seeking, and page navigation where relevant
-- Trash with 30-day restore
-- Delete your account from Profile, including files and shares
-- Pooled uploads: chunks are spread across workers
-  (least-loaded first); a rate-limited worker is rested and its
-  chunk moves to another worker
-- Files are organized by type: documents, images, videos,
-  archives, and everything else
-- First-visit setup: language (Indonesian or English), theme
-  (light, dark, or follow the device), and text size, chosen once
-  and changeable later in Profile
-- Invite-only registration: one-time invite codes, one account per
-  code, codes expire after 7 days. New Google accounts stay pending
-  (no file access) until they enter a one-time invite code
-- Profile: display name, password change (current password required),
-  and a one-time recovery code that can reset the password without
-  signing in
-- Share links per file or folder: random capability tokens (only the
-  hash is stored), 30-day expiry, rotation on re-share, revocable
-  for a whole folder subtree
-- English and Bahasa Indonesia interface, light and dark themes
-  (default follows the system)
-- PWA: installable on a phone home screen, with an offline page
+**Files**
 
-## Security
+- **Upload and download:** files up to **1.8 GB**, with real-time progress, automatic retry, and resume after a failure or reload. Downloads go straight to the browser's download folder.
+- **Organize:** folders, rename, move, copy, search, sorting, and grid or list view.
+- **Find things fast:** file-type filters with counts for images, video, audio, documents, archives, and everything else, plus image thumbnails in the grid.
+- **Preview:** images, video, audio, PDF, and text open in the app, with zoom, seeking, and page navigation where relevant.
+- **Trash:** deleted items can be restored for 30 days, with undo right after deleting.
 
-- Files are not end-to-end encrypted. See [PRIVACY.md](PRIVACY.md)
-  for where file contents are stored.
-- Storage credentials stay on the server. Row-level security
-  limits each user to their own files and items shared with them.
-- Invite and recovery codes are single-use and stored as hashes.
+**Sharing and accounts**
 
-## How to use
+- **Invite-only:** one-time invite codes, one account per code, expiring after 7 days. New Google accounts stay pending, with no file access, until they enter an invite code.
+- **Share links:** share a file or folder with a link that expires after 30 days and can be revoked at any time.
+- **Recovery:** a one-time recovery code, shown once, can reset a forgotten password.
+- **Your account, your call:** change your name, password, language, theme, and text size in Profile, or delete your account and files yourself.
+
+**On your phone**
+
+- **Installable:** add Luke Cloud to the home screen like a normal app, with an offline page when the connection drops.
+- **First-visit setup:** language, theme (light, dark, or follow the device), and text size, chosen once and changeable later.
+- **Two languages:** full Bahasa Indonesia and English interface.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot-mobile.png" alt="Files on a phone" width="320">
+  <img src="docs/screenshot.png" alt="Luke Cloud sign-in screen" width="320">
+</p>
+
+## Getting started
+
+Luke Cloud is private, so there is no public registration.
 
 1. Ask the owner for an invite code.
-2. Open the site, choose **Create account**, and enter a name,
-   username, password, and the invite code.
-3. Sign in and upload from **New** (or the **+** button on mobile).
-4. To share, open the item menu and choose **Share link**. Use
-   **Stop sharing** to revoke the public link.
-5. Change your name, password, language, theme, and recovery code
-   under **Profile**.
+2. Open [luke-cloud.vercel.app](https://luke-cloud.vercel.app) and choose your language and theme.
+3. Create your account with a username, password, and the invite code.
+4. Save the recovery code shown once. It is the way back in if the password is forgotten.
 
-## Architecture
+## Usage
 
-- **Frontend**: React, Vite, and TypeScript. The service worker
-  caches only the app shell and static assets, never API responses,
-  auth, or private files. Dashboard views load on demand.
-- **API** (`api/`, Vercel Functions): all Telegram access is
-  server-side.
-  - `POST /api/storage/upload` - one chunk (max 4 MB) per request,
-    Bot API `sendDocument`, bot-pool rotation, HMAC chunk signing.
-  - `POST /api/storage/download` - one segment (max 4 MB) per
-    request; owner (activated) or share-token access.
-  - `POST /api/storage/preview-token` + `GET /api/storage/stream` -
-    short-lived signed Range streaming for preview seeking.
-  - `POST /api/auth/activate` - pending Google account activation
-    with a one-time invite code (atomic, rate-limited).
-  - `POST /api/storage/delete` - permanent delete from Trash only;
-    removes chunk messages, then the database rows.
-  - `POST /api/auth/recovery` - generate or redeem a recovery code.
-  - `POST /api/notify` - admin-only notifications, chat allowlist.
-- **Database**: Supabase Postgres with row-level security.
-  Migrations are in `supabase/migrations/`.
+| To… | Do this |
+| --- | --- |
+| **Upload** | Tap **+** or **New**, pick the file, and wait for the success notice. Keep the tab open for large files. |
+| **Download** | Use the download icon on a file. It lands in the browser's download folder, like any other download. |
+| **Share** | Open the item menu, choose **Share link**, and send the link. **Stop sharing** revokes it. |
+| **Recover a deleted file** | Open **Trash** and restore it within 30 days. |
+| **Change settings** | Language, theme, text size, name, and password live under **Profile**. |
 
 ## Run your own
 
-You need a Supabase project, a Vercel project, and Telegram bots that
-are admins of five storage groups.
+You need Node.js, a Supabase project, a Vercel project, and your own storage configuration. Copy `.env.example`, fill in your own values, and keep every secret in server-side environment variables only. Never give a secret a `VITE_` prefix: those values are embedded in the public browser bundle.
 
 ```bash
 npm install
@@ -101,16 +102,26 @@ npm test        # unit tests
 npm run lint
 ```
 
-Required environment variables are listed in `.env.example`. Secret
-values belong in Vercel environment variables only. Never commit
-them, and never give a secret a `VITE_` prefix: `VITE_` variables
-are embedded in the public browser bundle.
+## Notes
+
+- Files are not end-to-end encrypted. See [PRIVACY.md](PRIVACY.md) for what is stored and where.
+- A 1.8 GB upload takes a while on a slow connection, about 30 minutes at 1 MB/s, and the tab must stay open.
+- Share links work for anyone who has the link until they expire or are revoked, so send them only to people you trust.
+
+## Privacy and security
+
+No advertising, no analytics trackers, and no sale of data. Invite, recovery, and share codes are stored only as hashes, and each account can reach only its own files and items shared with it. Details: [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports:
-[SECURITY.md](SECURITY.md).
+Found a bug or have an idea? [Open an issue](https://github.com/lukmannurh/Luke-Cloud/issues). Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues go through private reporting, not public issues: see [SECURITY.md](SECURITY.md).
 
-## Licence
+## License
 
-[MIT](LICENSE)
+Luke Cloud is licensed under [MIT](LICENSE).
+
+## Contributors
+
+<a href="https://github.com/lukmannurh/Luke-Cloud/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=lukmannurh/Luke-Cloud" alt="Contributors" />
+</a>
