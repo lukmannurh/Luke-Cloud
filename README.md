@@ -120,8 +120,3 @@ Found a bug or have an idea? [Open an issue](https://github.com/lukmannurh/Luke-
 
 Luke Cloud is licensed under [MIT](LICENSE).
 
-## Contributors
-
-<a href="https://github.com/lukmannurh/Luke-Cloud/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=lukmannurh/Luke-Cloud" alt="Contributors" />
-</a>
