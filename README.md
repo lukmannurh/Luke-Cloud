@@ -69,7 +69,7 @@ Luke Cloud is a small, private file home for a trusted circle. Accounts are invi
 <table>
   <tr>
     <td align="center"><img src="docs/screenshot-drive.png" alt="Files" width="240"><br>Files</td>
-    <td align="center"><img src="docs/screenshot-preview.png" alt="Preview" width="240"><br>Preview</td>
+    <td align="center"><img src="docs/screenshot-preview.png" alt="Shared file" width="240"><br>Shared file</td>
     <td align="center"><img src="docs/screenshot-upload.png" alt="Upload" width="240"><br>Upload</td>
     <td align="center"><img src="docs/screenshot-profile.png" alt="Profile" width="240"><br>Profile</td>
   </tr>
