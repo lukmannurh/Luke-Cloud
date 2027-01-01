@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ping Supabase REST API
+      - name: Ping Supabase Auth settings
         run: |
-          curl --fail --silent --show-error -X GET "${{ secrets.SUPABASE_LIVE_URL }}/rest/v1/vfs_nodes?limit=1" \
+          curl --fail --silent --show-error -X GET "${{ secrets.SUPABASE_LIVE_URL }}/auth/v1/settings" \
           -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
           -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"
